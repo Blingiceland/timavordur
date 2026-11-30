@@ -3,7 +3,9 @@
 // Pay periods run from the 25th to the 24th, as half-open UTC intervals
 // [start, endExclusive). Punches are fetched with a look-back window, PAIRED
 // first and only then clipped to the period, so a shift that starts before the
-// period or ends after it is counted exactly for the part inside it.
+// period or ends after it is counted exactly for the part inside it. Pairing is
+// incomplete at the window's own edges (a punch whose partner was never fetched),
+// so only the issues that touch the period are reported for it — see issuesWithin.
 
 import type { Issue } from "./issues";
 
@@ -64,6 +66,24 @@ export function pairPunches(punches: PunchLite[], now: number, maxShiftHours = M
     }
   }
   return { shifts, issues };
+}
+
+/**
+ * The pairing issues that concern [from, to): one of their punches is inside it,
+ * or the open shift they flag has reached into it. The rest belong to another
+ * period, or are artefacts of the fetch window's edge (a Saturday-night punch-out
+ * whose punch-in lies before the window, a shift begun after the period whose
+ * punch-out lies beyond it).
+ */
+export function issuesWithin(paired: PairingResult, punches: PunchLite[], from: number, to: number): Issue[] {
+  const at = new Map(punches.map((p) => [p.id, p.at]));
+  const inside = (id: string) => { const t = at.get(id); return t !== undefined && t >= from && t < to; };
+  return paired.issues.filter((i) => {
+    if ((i.punchIds ?? []).some(inside)) return true;
+    if (i.code !== "punch_open_estimate") return false;
+    const s = paired.shifts.find((x) => x.open && x.id === i.punchIds?.[0]);
+    return !!s && s.start < to && s.end > from;
+  });
 }
 
 /** A recorded shift, or a lone punch, as a correction sees it. */

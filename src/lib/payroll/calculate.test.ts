@@ -231,6 +231,51 @@ describe("pay-period boundaries [25th, 25th)", () => {
   });
 });
 
+describe("pairing issues belong to the period their punches fall in", () => {
+  // Punches arrive with a margin around the period (the fetch window). Pairing at
+  // the margin's own edge is incomplete by construction and is not this period's concern.
+  const P = periodFromKey("2026-10"); // 25.10 – 24.11
+  const codes = (r: ReturnType<typeof run>) => r.issues.filter((i) => i.code.startsWith("punch_")).map((i) => i.code);
+
+  it("a punch-out at the start of the margin, whose punch-in was never fetched, is not an orphan here", () => {
+    const punches: PunchLite[] = [{ id: "o", type: "out", at: Date.parse("2026-10-18T03:41:00Z") }, ...shift("2026-10-30T18:00:00Z", "2026-10-31T02:00:00Z")];
+    const r = run({ period: P, punches });
+    expect(codes(r)).toEqual([]);
+    expect(r.totals.durationMs).toBe(8 * 3_600_000);
+  });
+
+  it("a shift begun after the period, whose punch-out lies beyond the margin, is not a stale open shift here", () => {
+    const punches: PunchLite[] = [...shift("2026-11-24T19:00:00Z", "2026-11-25T01:30:00Z"), { id: "i", type: "in", at: Date.parse("2026-11-25T19:00:00Z") }];
+    const r = run({ period: P, punches, now: Date.parse("2026-11-30T17:00:00Z") });
+    expect(codes(r)).toEqual([]);
+  });
+
+  it("a missing punch-out inside the period is still reported", () => {
+    const punches: PunchLite[] = [{ id: "a", type: "in", at: Date.parse("2026-10-30T18:00:00Z") }, ...shift("2026-10-31T18:00:00Z", "2026-11-01T02:00:00Z")];
+    const r = run({ period: P, punches });
+    expect(codes(r)).toEqual(["punch_missing_out"]);
+  });
+
+  it("a lone punch-out on the first day of the period is still an orphan (its punch-in would have been fetched)", () => {
+    const punches: PunchLite[] = [{ id: "o", type: "out", at: Date.parse("2026-10-25T03:00:00Z") }];
+    const r = run({ period: P, punches });
+    expect(codes(r)).toEqual(["punch_orphan_out"]);
+  });
+
+  it("an over-long shift that started before the period but reaches into it is reported in both periods", () => {
+    const punches = shift("2026-10-24T20:00:00Z", "2026-10-25T14:00:00Z"); // 18 h
+    expect(codes(run({ period: periodFromKey("2026-09"), punches }))).toEqual(["punch_shift_too_long"]);
+    expect(codes(run({ period: P, punches }))).toEqual(["punch_shift_too_long"]);
+  });
+
+  it("a shift in progress since before the period is still an estimate in the period it has reached", () => {
+    const punches: PunchLite[] = [{ id: "i", type: "in", at: Date.parse("2026-10-24T22:00:00Z") }];
+    const r = run({ period: P, punches, now: Date.parse("2026-10-25T02:00:00Z") });
+    expect(codes(r)).toEqual(["punch_open_estimate"]);
+    expect(r.totals.durationMs).toBe(2 * 3_600_000);
+  });
+});
+
 describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
   const week = () => [
     ...shift("2026-03-30T08:00:00Z", "2026-03-30T17:00:00Z"),

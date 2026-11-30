@@ -7,7 +7,7 @@ import { employerCost, costRatesForYear, type EmployerCost } from "./cost";
 import { applyWeeklyOvertime, sliceInterval, weekStart, type BusinessType, type Slice, type SliceKind, type WorkInterval } from "./engine";
 import type { Issue } from "./issues";
 import { amountForDuration, divRoundHalfUp, krToCents } from "./money";
-import { pairPunches, type PayPeriod, type PunchLite } from "./punches";
+import { issuesWithin, pairPunches, type PayPeriod, type PunchLite } from "./punches";
 import { resolveRates, type RateResolution } from "./rates";
 import { orlofBasisPoints, termsForDate, type CustomRates, type EmploymentTerms } from "./terms";
 
@@ -144,7 +144,7 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
   let intervals: WorkInterval[];
   if (input.mode === "actual") {
     const paired = pairPunches(input.punches ?? [], input.now);
-    issues.push(...paired.issues);
+    issues.push(...issuesWithin(paired, input.punches ?? [], period.start, period.end));
     intervals = paired.shifts.map((s) => ({ sourceId: s.id, start: s.start, end: s.end, punchIds: s.punchIds, estimate: s.open }));
   } else {
     intervals = (input.planned ?? []).map((p) => ({ ...p, estimate: true }));
