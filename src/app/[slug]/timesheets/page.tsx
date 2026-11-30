@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, Fragment } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { auth } from "@/lib/firebase";
@@ -9,6 +9,7 @@ import { formatKr } from "@/lib/payroll/money";
 import type { PayLine } from "@/lib/payroll/calculate";
 import type { EmployerCost } from "@/lib/payroll/cost";
 import { shiftsFromLines } from "@/lib/payroll/timesheet-csv";
+import { addSummary, emptySummary, summarizeByDay, summarizeLines, type HoursSummary } from "@/lib/payroll/hours-summary";
 
 type Lang = "is" | "en";
 
@@ -29,6 +30,7 @@ const T = {
     removedReason: "Fjarlægt í tímaskýrslu", editHint: "Gildir strax og fer í aðgerðaskrá", timeRequired: "Settu inn a.m.k. einn tíma",
     wd: ["sun", "mán", "þri", "mið", "fim", "fös", "lau"],
     skriftir: "Skriftir", skriftirExcel: "Sækja skriftir í Excel",
+    employee: "Starfsmaður", totalHours: "Samtals klst", overtime: "Yfirvinna", allCompany: "Allir samtals", summaryExcel: "Sækja samantekt í Excel", details: "Nánar um hvern starfsmann",
   },
   en: {
     title: "Timesheets", back: "← Back", allStaff: "All staff", loading: "Loading...", noData: "No records in this period",
@@ -46,6 +48,7 @@ const T = {
     removedReason: "Removed in the timesheet", editHint: "Applies at once and is written to the audit log", timeRequired: "Enter at least one time",
     wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     skriftir: "Bar tab", skriftirExcel: "Download bar tabs for Excel",
+    employee: "Employee", totalHours: "Total hours", overtime: "Overtime", allCompany: "Everyone", summaryExcel: "Download summary for Excel", details: "Details per employee",
   },
 };
 
@@ -105,6 +108,8 @@ export default function TimesheetsPage() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [seedMsg, setSeedMsg] = useState("");
   const [skTotals, setSkTotals] = useState<Record<string, number>>({});
+  const [openEmp, setOpenEmp] = useState<Record<string, boolean>>({});
+  const [openDay, setOpenDay] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try { const l = localStorage.getItem(`tv_lang_${slug}`); if (l === "en" || l === "is") setLang(l); } catch { /* ignore */ }
@@ -177,13 +182,13 @@ export default function TimesheetsPage() {
     if (res.ok) fetchData();
   };
 
-  const downloadExcel = async () => {
+  const downloadExcel = async (view?: "summary") => {
     if (!user) return;
     setError("");
     try {
       const tok = await user.getIdToken();
       const qs = isAdmin ? `&uid=${selectedUid}` : "";
-      const res = await fetch(`/api/${slug}/timesheets/export?period=${currentPeriodKey(offset)}${qs}`, { headers: { Authorization: `Bearer ${tok}` } });
+      const res = await fetch(`/api/${slug}/timesheets/export?period=${currentPeriodKey(offset)}${qs}${view ? `&view=${view}` : ""}`, { headers: { Authorization: `Bearer ${tok}` } });
       if (!res.ok) { const d = await res.json().catch(() => ({})); setError(`${d.error || res.status}`); return; }
       const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `timaskyrsla_${slug}.csv`;
       const url = URL.createObjectURL(await res.blob());
@@ -257,11 +262,123 @@ export default function TimesheetsPage() {
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
               <span className="badge" style={{ color: data.periodStatus === "locked" ? "var(--accent)" : "#f0a500" }}>{t.period[data.periodStatus]}</span>
               {data.fromSnapshot && <span className="text-muted" style={{ fontSize: "0.82rem" }}>{t.snapshot}</span>}
-              {data.summaries.length > 0 && <button className="btn btn--secondary btn--sm" onClick={downloadExcel}>{isAdmin && selectedUid === "all" ? t.excelAll : t.excel}</button>}
+              {data.summaries.length > 0 && <button className="btn btn--secondary btn--sm" onClick={() => downloadExcel()}>{isAdmin && selectedUid === "all" ? t.excelAll : t.excel}</button>}
+              {data.summaries.length > 0 && <button className="btn btn--ghost btn--sm" onClick={() => downloadExcel("summary")}>{t.summaryExcel}</button>}
               {isAdmin && <button className="btn btn--ghost btn--sm" onClick={downloadSkriftir}>{t.skriftirExcel}</button>}
               {isAdmin && <span style={{ marginLeft: "auto", fontWeight: 600 }}>{t.gross}: {kr(data.totalGrossCents)}{data.totalCostCents !== null && ` · ${t.cost}: ${kr(data.totalCostCents)}`}</span>}
             </div>
             {data.summaries.length === 0 && <div className="card" style={{ textAlign: "center", color: "var(--text-muted)" }}>{t.noData}</div>}
+            {data.summaries.length > 0 && (() => {
+              // Hours by pay category: everyone → employee → shift day → shifts, editable in place.
+              const H = 3_600_000;
+              const report = data.summaries.map(s => ({ s, total: summarizeLines(s.lines), days: summarizeByDay(s.lines) }));
+              const company = report.reduce((acc, r) => addSummary(acc, r.total), emptySummary());
+              const cols: [string, keyof HoursSummary][] = [["DV", "day"], ["33%", "p33"], ["45%", "p45"], ["55%", "p55"]];
+              if (company.p90 > 0) cols.push(["90%", "p90"]);
+              if (company.overtime > 0) cols.push([t.overtime, "overtime"]);
+              const showSk = isAdmin && Object.values(skTotals).some(v => v > 0);
+              const span = cols.length + 4 + (showSk ? 1 : 0);
+              const num = (n: number) => (n > 0.004 ? n.toFixed(2) : "");
+              const money = (c: number | null) => (c === null ? "—" : kr(c));
+              const cells = (x: HoursSummary, strong = false) => (
+                <>
+                  {cols.map(([, k]) => <td key={k} style={{ textAlign: "right", fontWeight: strong ? 700 : 400 }}>{num(x[k] as number)}</td>)}
+                  <td style={{ textAlign: "right", fontWeight: 700 }}>{x.total.toFixed(2)}</td>
+                  <td style={{ textAlign: "right", fontWeight: strong ? 700 : 400 }}>{money(x.grossCents)}</td>
+                </>
+              );
+              const editor = edit && (
+                <tr>
+                  <td colSpan={span} style={{ background: "var(--bg-surface)" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.cols[0]}</span><input type="date" className="form-input" value={edit.date} disabled={edit.mode === "edit"} onChange={e => setEdit(f => f && { ...f, date: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.inT}</span><input type="time" className="form-input" value={edit.inTime} onChange={e => setEdit(f => f && { ...f, inTime: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.outT}</span><input type="time" className="form-input" value={edit.outTime} onChange={e => setEdit(f => f && { ...f, outTime: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.reason}</span><input className="form-input" value={edit.reason} onChange={e => setEdit(f => f && { ...f, reason: e.target.value })} /></label>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <button className="btn btn--primary btn--sm" disabled={editBusy} onClick={submitEdit}>{editBusy ? "…" : t.saveT}</button>
+                      <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
+                      <span className="text-muted" style={{ fontSize: "0.78rem" }}>{t.editHint}</span>
+                    </div>
+                  </td>
+                </tr>
+              );
+              const startAdd = (uid: string) => { setEditMsg(null); setOpenEmp(o => ({ ...o, [uid]: true })); setEdit({ uid, date: data.period.endDateInclusive, inTime: "", outTime: "", reason: "", replaces: [], mode: "add" }); };
+              return (
+                <div className="card" style={{ padding: 0, overflowX: "auto", marginBottom: 16 }}>
+                  <table className="table" style={{ fontSize: "0.85rem", minWidth: 640 }}>
+                    <thead>
+                      <tr>
+                        <th>{t.employee}</th>
+                        {cols.map(([label]) => <th key={label} style={{ textAlign: "right" }}>{label}</th>)}
+                        <th style={{ textAlign: "right" }}>{t.totalHours}</th>
+                        <th style={{ textAlign: "right" }}>{t.gross}</th>
+                        {showSk && <th style={{ textAlign: "right" }}>{t.skriftir}</th>}
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr style={{ background: "rgba(108,99,255,0.08)" }}>
+                        <td style={{ fontWeight: 700 }}>{t.allCompany}</td>
+                        {cells(company, true)}
+                        {showSk && <td style={{ textAlign: "right", fontWeight: 700 }}>{kr(Math.round(Object.values(skTotals).reduce((a, b) => a + b, 0) * 100))}</td>}
+                        <td></td>
+                      </tr>
+                      {report.map(({ s, total, days }) => (
+                        <Fragment key={s.uid}>
+                          <tr style={{ cursor: "pointer" }} onClick={() => setOpenEmp(o => ({ ...o, [s.uid]: !o[s.uid] }))} aria-expanded={!!openEmp[s.uid]}>
+                            <td><span aria-hidden="true" style={{ display: "inline-block", width: 14 }}>{openEmp[s.uid] ? "▾" : "▸"}</span>{s.name} <span style={{ color: STATUS_COLOR[s.status], fontSize: "0.75rem" }} title={t.status[s.status]}>●</span></td>
+                            {cells(total)}
+                            {showSk && <td style={{ textAlign: "right" }}>{skTotals[s.uid] > 0 ? kr(Math.round(skTotals[s.uid] * 100)) : ""}</td>}
+                            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                              {isAdmin && <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={e => { e.stopPropagation(); startAdd(s.uid); }}>{t.addShift}</button>}
+                            </td>
+                          </tr>
+                          {openEmp[s.uid] && edit?.uid === s.uid && edit.mode === "add" && editor}
+                          {openEmp[s.uid] && days.map(d => {
+                            const key = `${s.uid}|${d.date}`;
+                            return (
+                              <Fragment key={key}>
+                                <tr style={{ cursor: "pointer", background: "rgba(0,0,0,0.02)" }} onClick={() => setOpenDay(o => ({ ...o, [key]: !o[key] }))} aria-expanded={!!openDay[key]}>
+                                  <td style={{ paddingLeft: 28 }}><span aria-hidden="true" style={{ display: "inline-block", width: 14 }}>{openDay[key] ? "▾" : "▸"}</span>{t.wd[new Date(`${d.date}T00:00:00Z`).getUTCDay()]} {d.date.slice(8, 10)}.{d.date.slice(5, 7)}</td>
+                                  {cells(d.summary)}
+                                  {showSk && <td></td>}
+                                  <td></td>
+                                </tr>
+                                {openDay[key] && shiftsFromLines(d.lines).map((sh, n) => (
+                                  <tr key={n} style={sh.open ? { opacity: 0.75 } : undefined}>
+                                    <td style={{ paddingLeft: 56, fontFamily: "monospace" }}>{hhmm(sh.start)}–{sh.open ? "…" : hhmm(sh.end)}</td>
+                                    <td colSpan={cols.length}></td>
+                                    <td style={{ textAlign: "right" }}>{(sh.durationMs / H).toFixed(2)}</td>
+                                    <td></td>
+                                    {showSk && <td></td>}
+                                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                      {isAdmin && (
+                                        <>
+                                          <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: sh.date, inTime: hhmm(sh.start), outTime: sh.open ? "" : hhmm(sh.end), reason: "", replaces: sh.punchIds, mode: "edit" }); }}>{t.edit}</button>
+                                          <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => removeShift(s.uid, sh.date, sh.punchIds)}>{t.remove}</button>
+                                        </>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                                {openDay[key] && edit?.uid === s.uid && edit.mode === "edit" && edit.date === d.date && editor}
+                              </Fragment>
+                            );
+                          })}
+                          {openEmp[s.uid] && editMsg?.uid === s.uid && (
+                            <tr><td colSpan={span}><div role={editMsg.ok ? "status" : "alert"} style={{ fontSize: "0.85rem", color: editMsg.ok ? "var(--accent)" : "var(--danger)" }}>{editMsg.text}</div></td></tr>
+                          )}
+                        </Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+
+            {data.summaries.length > 0 && <div style={{ fontWeight: 600, margin: "4px 0 10px" }}>{t.details}</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               {data.summaries.map(s => {
                 const incomplete = s.lines.some(l => l.amountCents === null);
@@ -288,48 +405,6 @@ export default function TimesheetsPage() {
                           </li>
                         ))}
                       </ul>
-                    )}
-
-                    {isAdmin && (
-                      <div style={{ marginTop: 14 }}>
-                        <div style={{ fontWeight: 600, fontSize: "0.9rem", marginBottom: 6 }}>{t.shifts}</div>
-                        <div style={{ overflowX: "auto" }}>
-                          <table className="table" style={{ fontSize: "0.82rem" }}>
-                            <thead><tr><th>{t.cols[0]}</th><th>{t.inT}</th><th>{t.outT}</th><th>{t.cols[3]}</th><th></th></tr></thead>
-                            <tbody>
-                              {shiftsFromLines(s.lines).map((sh, n) => (
-                                <tr key={n} style={sh.open ? { opacity: 0.75 } : undefined}>
-                                  <td>{sh.date} <span className="text-muted">{t.wd[new Date(`${sh.date}T00:00:00Z`).getUTCDay()]}</span></td>
-                                  <td style={{ fontFamily: "monospace" }}>{hhmm(sh.start)}</td>
-                                  <td style={{ fontFamily: "monospace" }}>{sh.open ? "…" : hhmm(sh.end)}</td>
-                                  <td>{(sh.durationMs / 3_600_000).toFixed(2)}</td>
-                                  <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
-                                    <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: sh.date, inTime: hhmm(sh.start), outTime: sh.open ? "" : hhmm(sh.end), reason: "", replaces: sh.punchIds, mode: "edit" }); }}>{t.edit}</button>
-                                    <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => removeShift(s.uid, sh.date, sh.punchIds)}>{t.remove}</button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        <button className="btn btn--ghost btn--sm" style={{ marginTop: 6 }} disabled={editBusy} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: data.period.endDateInclusive, inTime: "", outTime: "", reason: "", replaces: [], mode: "add" }); }}>{t.addShift}</button>
-                        {edit?.uid === s.uid && (
-                          <div style={{ marginTop: 8, padding: 12, borderRadius: 10, background: "var(--bg-surface)", border: "1px solid var(--border)" }}>
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-                              <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.cols[0]}</span><input type="date" className="form-input" value={edit.date} disabled={edit.mode === "edit"} onChange={e => setEdit(f => f && { ...f, date: e.target.value })} /></label>
-                              <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.inT}</span><input type="time" className="form-input" value={edit.inTime} onChange={e => setEdit(f => f && { ...f, inTime: e.target.value })} /></label>
-                              <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.outT}</span><input type="time" className="form-input" value={edit.outTime} onChange={e => setEdit(f => f && { ...f, outTime: e.target.value })} /></label>
-                              <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.reason}</span><input className="form-input" value={edit.reason} onChange={e => setEdit(f => f && { ...f, reason: e.target.value })} /></label>
-                            </div>
-                            <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
-                              <button className="btn btn--primary btn--sm" disabled={editBusy} onClick={submitEdit}>{editBusy ? "…" : t.saveT}</button>
-                              <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
-                              <span className="text-muted" style={{ fontSize: "0.78rem" }}>{t.editHint}</span>
-                            </div>
-                          </div>
-                        )}
-                        {editMsg?.uid === s.uid && <div role={editMsg.ok ? "status" : "alert"} style={{ marginTop: 6, fontSize: "0.85rem", color: editMsg.ok ? "var(--accent)" : "var(--danger)" }}>{editMsg.text}</div>}
-                      </div>
                     )}
 
                     <button className="btn btn--ghost btn--sm" style={{ marginTop: 12 }} aria-expanded={!!open[s.uid]} onClick={() => setOpen(o => ({ ...o, [s.uid]: !o[s.uid] }))}>

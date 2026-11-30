@@ -89,8 +89,10 @@ stimplanirnar eru merktar `supersededBy` (aldrei eytt) og launavinnslan sleppir
   gildir strax og fer í `auditLog` sem `punch.correction.direct`. Eigin vakt, vakt
   jafningja eða yfirmanns verður að beiðni sem hvorki starfsmaðurinn né sá sem
   sendi hana getur samþykkt (eigandi má). Læst tímabil eru varin í öllum tilvikum.
-- Admin og eigandi sjá vaktalista hvers starfsmanns í tímaskýrslunni og geta breytt,
-  fjarlægt og bætt við vöktum þar; það fer sömu leið og „Breyta vakt starfsmanns“.
+- Tímaskýrslan byrjar á yfirliti eftir álagi (DV, 33%, 45%, 55%): allir samtals, hver
+  starfsmaður, hver vaktdagur og vaktirnar sjálfar. Admin og eigandi breyta, fjarlægja og
+  bæta við vöktum þar; það fer sömu leið og „Breyta vakt starfsmanns“. Sama samantekt
+  fæst í Excel (`view=summary`, sjá `docs/PAYROLL_EXPORT.md`).
 - Beiðni ber fingrafar stimplananna í kringum daginn sinn. Við samþykkt er það borið
   saman við stimplanirnar eins og þær voru þegar beiðnin var send, að frádregnu því sem
   leiðréttingar **annarra daga** hafa síðan bætt við eða skipt út, svo samþykkt eins dags

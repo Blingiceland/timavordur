@@ -22,6 +22,14 @@ Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði
 | uppruni | Uppruni og auðkenni stimplana, aðgreind með `|` |
 | reiknivel | Útgáfa launavélar |
 
+## Samantekt tíma eftir álagi (CSV)
+
+Sömu dálkar og í tímaskýrslunni og hjá bókaranum: DV, 33%, 45%, 55%, 90% og yfirvinna.
+
+- Slóð: `GET /api/{slug}/timesheets/export?period=YYYY-MM&uid=all|<uid>&view=summary`. Sami aðgangur og tímaskýrslan.
+- Ein lína á hvern vaktdag (vakt telst á þeim degi sem hún hefst) og síðan `SAMTALS`-lína á hvern starfsmann: `timabil; nafn; kennitala; dagsetning; dv; alag_33; alag_45; alag_55; alag_90; yfirvinna; samtals_klst; laun_kr`.
+- 45% nær yfir næturálag, helgarálag og helgidagaálag, sem eru sami taxtinn. Vikuyfirvinna og yfirvinna dagvinnufólks fara í `yfirvinna`, ekki í álagsdálkinn. `laun_kr` er autt ef einhver lína er óverðlögð.
+
 ## Skriftir (CSV)
 
 Það sem starfsfólk skrifar á sig á barnum, til uppgjörs í launum. Bókarinn fær samtöluna; þetta er ekki dregið frá í launaútflutningnum.
