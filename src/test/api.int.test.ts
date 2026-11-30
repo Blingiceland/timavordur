@@ -528,21 +528,21 @@ describe("schedule edits", () => {
 
 describe("birth date from kennitala", () => {
   it("a missing birth date is taken from the employee's kennitala when terms are recorded and shown", async () => {
-    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "0706934619" });
+    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "1506902399" });
     const ok = await call(terms.POST, { slug: "alpha", method: "POST", token: admin.token, body: { uid: staff.uid, effectiveFrom: "2026-10-01", reason: "Samningur", workingArrangement: "shift", payType: "hourly", employmentPercentage: 100, wageClass: 6, employerStartDate: "2026-09-01" } });
     expect(ok.status).toBe(200);
     const doc = await adminDb.collection("tv_companies").doc(A).collection("employmentTerms").doc(String(ok.body.id)).get();
-    expect(doc.data()!.birthDate).toBe("1993-06-07");
+    expect(doc.data()!.birthDate).toBe("1990-06-15");
     const all = await call(terms.GET, { slug: "alpha", path: "terms", token: admin.token, query: "uid=all&date=2026-10-15" });
     const row = (all.body.employees as { uid: string; birthDateFromKennitala: string | null; current: { issues: string[] } }[]).find((e) => e.uid === staff.uid)!;
-    expect(row.birthDateFromKennitala).toBe("1993-06-07");
+    expect(row.birthDateFromKennitala).toBe("1990-06-15");
     expect(row.current.issues).not.toContain("missing_birth_date");
   });
 });
 
 describe("minimum terms for a group", () => {
   it("lists approved staff without terms, records minimum terms for the chosen ones and skips anyone who has terms", async () => {
-    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "0706934619" });
+    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "1506902399" });
     await seedPunch(A, staff.uid, "in", `${dayIn(2)}T18:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T01:00:00Z`);
     await seedTerms(A, admin.uid);
 
@@ -550,7 +550,7 @@ describe("minimum terms for a group", () => {
     expect(list.status).toBe(200);
     const cands = list.body.candidates as { uid: string; firstPunchDate: string | null; birthDate: string | null; hasKennitala: boolean }[];
     expect(cands.map((c) => c.uid).sort()).toEqual([owner.uid, manager.uid, staff.uid].sort());
-    expect(cands.find((c) => c.uid === staff.uid)).toMatchObject({ firstPunchDate: dayIn(2), birthDate: "1993-06-07", hasKennitala: true });
+    expect(cands.find((c) => c.uid === staff.uid)).toMatchObject({ firstPunchDate: dayIn(2), birthDate: "1990-06-15", hasKennitala: true });
     expect(cands.find((c) => c.uid === manager.uid)).toMatchObject({ firstPunchDate: null, birthDate: null, hasKennitala: false });
 
     const res = await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: {
@@ -559,11 +559,11 @@ describe("minimum terms for a group", () => {
     expect(res.status).toBe(200);
     const created = res.body.created as { uid: string; effectiveFrom: string; employerStartDate: string; wageClass: number; birthDate: string | null }[];
     expect(created.map((c) => c.uid).sort()).toEqual([manager.uid, staff.uid].sort());
-    expect(created.find((c) => c.uid === staff.uid)).toMatchObject({ effectiveFrom: dayIn(2), employerStartDate: dayIn(2), wageClass: 6, birthDate: "1993-06-07" });
+    expect(created.find((c) => c.uid === staff.uid)).toMatchObject({ effectiveFrom: dayIn(2), employerStartDate: dayIn(2), wageClass: 6, birthDate: "1990-06-15" });
     expect(created.find((c) => c.uid === manager.uid)).toMatchObject({ effectiveFrom: "2024-01-01", employerStartDate: "2024-01-01", wageClass: 7, birthDate: null });
     expect(res.body.skipped).toEqual([{ uid: admin.uid, reason: "has_terms" }]);
 
-    // The engine now prices both: the age-22 rule lifts the 1993-born new hire to the 1-year step.
+    // The engine now prices both: the age-22 rule lifts the 1990-born new hire to the 1-year step.
     const all = await call(terms.GET, { slug: "alpha", path: "terms", token: owner.token, query: `uid=all&date=${dayIn(3)}` });
     const rows = all.body.employees as { uid: string; current: { ok: boolean; wageClass?: number; step?: string; issues: string[] } }[];
     expect(rows.find((r) => r.uid === staff.uid)!.current).toMatchObject({ ok: true, wageClass: 6, step: "y1" });
