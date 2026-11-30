@@ -11,6 +11,7 @@ import type { Company } from "../types";
 import { writeAudit } from "../audit";
 import { HttpError } from "./http";
 import { adjustmentsCol, periodsCol, punchCol, staffCol } from "./refs";
+import { loadAbsences, toInterval } from "./absences-store";
 import { loadTermsByUid } from "./terms-store";
 import { withBirthDateFromKennitala } from "../payroll/terms";
 
@@ -68,11 +69,12 @@ export async function computePeriod(company: Company, key: string, opts: { uids?
   const period = periodFromKey(key);
   const now = opts.now ?? Date.now();
   const win = fetchWindow(period);
-  const [staffSnap, punches, terms, adjustments] = await Promise.all([
+  const [staffSnap, punches, terms, adjustments, absences] = await Promise.all([
     staffCol(company.id).get(),
     loadPunches(company.id, win.from, win.to, opts.uids),
     loadTermsByUid(company.id, opts.uids),
     loadAdjustments(company.id, key),
+    loadAbsences(company.id, period.start, period.end, opts.uids),
   ]);
   const results: EmployeeResult[] = [];
   for (const doc of staffSnap.docs) {
@@ -80,11 +82,12 @@ export async function computePeriod(company: Company, key: string, opts: { uids?
     if (opts.uids && !opts.uids.includes(doc.id)) continue;
     const myPunches = punches.get(doc.id) ?? [];
     const myTerms = withBirthDateFromKennitala(terms.get(doc.id) ?? [], s.ssn);
-    // Include approved staff, and anyone else who has punches or terms (never silently drop work).
-    if (s.status !== "approved" && myPunches.length === 0 && myTerms.length === 0) continue;
+    const myAbsences = (absences.get(doc.id) ?? []).map(toInterval);
+    // Include approved staff, and anyone else who has punches, absences or terms (never silently drop work).
+    if (s.status !== "approved" && myPunches.length === 0 && myAbsences.length === 0 && myTerms.length === 0) continue;
     const calc = calculateEmployeePeriod({
       uid: doc.id, period, terms: myTerms, businessType: company.businessType ?? "bar", now, mode: "actual",
-      punches: myPunches, adjustments: adjustments.get(doc.id), weeklyOvertimeHours: company.weeklyOvertimeHours ?? null,
+      punches: myPunches, absences: myAbsences, adjustments: adjustments.get(doc.id), weeklyOvertimeHours: company.weeklyOvertimeHours ?? null,
     });
     if (s.status !== "approved" && calc.lines.length === 0) continue;
     results.push({ uid: doc.id, name: s.name || "", kennitala: s.ssn || "", calc });

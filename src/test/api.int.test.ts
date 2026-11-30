@@ -18,6 +18,7 @@ import * as skriftirExport from "@/app/api/[slug]/skriftir/export/route";
 import * as preview from "@/app/api/[slug]/payroll/preview/route";
 import * as terms from "@/app/api/[slug]/terms/route";
 import * as bulkTerms from "@/app/api/[slug]/terms/bulk/route";
+import * as absences from "@/app/api/[slug]/absences/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
@@ -584,6 +585,63 @@ describe("minimum terms for a group", () => {
     expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 5, workingArrangement: "shift", rows: [{ uid: staff.uid }] } })).status).toBe(400);
     expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 6, workingArrangement: "shift", rows: [] } })).status).toBe(400);
     expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 6, workingArrangement: "shift", rows: [{ uid: staff.uid, employerStartDate: "2026-13-01" }] } })).status).toBe(400);
+  });
+});
+
+describe("sick leave (veikindi) paid as if worked", () => {
+  const post = (token: string, body: Record<string, unknown>) => call(absences.POST, { slug: "alpha", method: "POST", token, body });
+
+  it("a manager records a sick shift for staff; it is priced like work, kept apart from worked hours, and can be voided", async () => {
+    await seedTerms(A, staff.uid);
+    await seedPunch(A, staff.uid, "in", `${dayIn(2)}T18:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T01:00:00Z`);
+    const res = await post(manager.token, { uid: staff.uid, date: dayIn(4), startTime: "18:00", endTime: "01:00", note: "Veik" });
+    expect(res.status).toBe(200);
+    expect(res.body.hours).toBe(7);
+
+    // Staff list their own; everyone's needs a manager.
+    const mine = await call(absences.GET, { slug: "alpha", path: "absences", token: staff.token, query: `period=${LAST}` });
+    expect((mine.body.absences as { date: string; status: string; startTime: string }[]).map((a) => [a.date, a.startTime, a.status])).toEqual([[dayIn(4), "18:00", "active"]]);
+    expect((await call(absences.GET, { slug: "alpha", path: "absences", token: staff.token, query: `period=${LAST}&uid=all` })).status).toBe(403);
+
+    // Payroll: Veikindi lines priced by their windows, hours apart from the worked 7 h, pay included.
+    type Line = { absence?: string | null; labelIs: string; amountCents: number | null };
+    type S = { totalHours: number; absenceHours: number; grossCents: number; lines: Line[] };
+    const ts = await call(timesheets.GET, { slug: "alpha", path: "timesheets", token: admin.token, query: `period=${LAST}&uid=${staff.uid}` });
+    const s = (ts.body.summaries as S[])[0];
+    expect(s.totalHours).toBe(7);
+    expect(s.absenceHours).toBe(7);
+    const sick = s.lines.filter((l) => l.absence === "sick");
+    expect(sick.length).toBeGreaterThan(0);
+    expect(sick.every((l) => l.labelIs.startsWith("Veikindi · ") && (l.amountCents ?? 0) > 0)).toBe(true);
+    const workedPay = s.lines.filter((l) => !l.absence).reduce((a, l) => a + (l.amountCents ?? 0), 0);
+    expect(s.grossCents).toBe(workedPay + sick.reduce((a, l) => a + (l.amountCents ?? 0), 0));
+
+    // No double booking: not on top of the sick shift, not on top of hours worked.
+    expect((await post(manager.token, { uid: staff.uid, date: dayIn(4), startTime: "20:00", endTime: "22:00" })).body.error).toBe("absence_overlaps");
+    expect((await post(manager.token, { uid: staff.uid, date: dayIn(2), startTime: "17:00", endTime: "19:00" })).body.error).toBe("overlaps_shift");
+
+    // Voided: out of the payroll, kept as a record, both steps in the audit log.
+    const del = await call(absences.DELETE, { slug: "alpha", method: "DELETE", path: "absences", token: manager.token, query: `id=${res.body.id}&reason=Villa` });
+    expect(del.status).toBe(200);
+    const after = await call(timesheets.GET, { slug: "alpha", path: "timesheets", token: admin.token, query: `period=${LAST}&uid=${staff.uid}` });
+    expect((after.body.summaries as S[])[0].absenceHours).toBe(0);
+    expect((after.body.summaries as S[])[0].totalHours).toBe(7);
+    const doc = await adminDb.collection("tv_companies").doc(A).collection("absences").doc(String(res.body.id)).get();
+    expect(doc.data()!).toMatchObject({ status: "void", voidedBy: manager.uid, voidReason: "Villa", kind: "sick" });
+    const audit = await adminDb.collection("tv_companies").doc(A).collection("auditLog").where("targetType", "==", "absence").get();
+    expect(audit.docs.map((d) => d.data().action).sort()).toEqual(["absence.create", "absence.void"]);
+  });
+
+  it("staff may not record; a manager records only for those below them; the owner for anyone; the body is checked", async () => {
+    const body = { uid: staff.uid, date: dayIn(1), startTime: "10:00", endTime: "14:00" };
+    expect((await post(staff.token, body)).status).toBe(403);
+    expect((await post(manager.token, { ...body, uid: admin.uid })).status).toBe(403);
+    expect((await post(manager.token, { ...body, uid: manager.uid })).status).toBe(403);
+    expect((await post(owner.token, { ...body, uid: owner.uid })).status).toBe(200);
+    expect((await post(owner.token, { ...body, endTime: "10:00" })).body.error).toBe("too_long"); // 24 h
+    expect((await post(owner.token, { ...body, startTime: "25:00" })).body.error).toBe("invalid_time");
+    expect((await post(owner.token, { ...body, date: "2099-01-01" })).body.error).toBe("future_date");
+    expect((await post(owner.token, { ...body, uid: "nobody" })).status).toBe(404);
   });
 });
 

@@ -14,3 +14,5 @@ export const periodsCol = (c: string) => companyRef(c).collection("payrollPeriod
 export const adjustmentsCol = (c: string) => companyRef(c).collection("payrollAdjustments");
 /** Staff bar-tab entries (skriftir), settled through payroll. */
 export const skriftirCol = (c: string) => companyRef(c).collection("skriftir");
+/** Absences paid as if worked (sick shifts). */
+export const absencesCol = (c: string) => companyRef(c).collection("absences");

@@ -7,6 +7,7 @@
 // Weekly overtime is then applied chronologically per Monday-based week.
 
 import { getHoliday } from "../icelandic-holidays";
+import type { AbsenceKind } from "./absences";
 import type { AgreementRules } from "./agreements";
 import type { WorkingArrangement } from "./terms";
 
@@ -76,6 +77,8 @@ export interface Slice extends Classification {
   sourceId: string;
   punchIds: string[];
   estimate: boolean;
+  /** Set when the interval is an absence paid as if worked (sick leave), not work. */
+  absence?: AbsenceKind | null;
 }
 
 /** All rule boundaries strictly inside (start, end). */
@@ -97,6 +100,8 @@ export interface WorkInterval {
   end: number;
   punchIds: string[];
   estimate: boolean;
+  /** An absence paid as if worked (sick leave): same windows and rates, kept apart from worked hours. */
+  absence?: AbsenceKind | null;
 }
 
 export function sliceInterval(
@@ -112,7 +117,7 @@ export function sliceInterval(
   for (let i = 0; i < cuts.length - 1; i++) {
     const s = cuts[i];
     const c = classify(s, arrangementAt(s), businessType, rulesAt(s));
-    out.push({ ...c, start: s, end: cuts[i + 1], overtime: false, sourceId: iv.sourceId, punchIds: iv.punchIds, estimate: iv.estimate });
+    out.push({ ...c, start: s, end: cuts[i + 1], overtime: false, sourceId: iv.sourceId, punchIds: iv.punchIds, estimate: iv.estimate, absence: iv.absence ?? null });
   }
   return out;
 }

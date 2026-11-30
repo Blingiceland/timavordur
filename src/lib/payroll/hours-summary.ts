@@ -16,18 +16,21 @@ export interface HoursSummary {
   p55: number;
   p90: number;
   overtime: number;
-  /** Every worked hour, whatever its category. */
+  /** Sick leave paid as if worked (veikindi) — its own column, not in the window columns. */
+  sick: number;
+  /** Every paid hour: the window columns, overtime and sick leave add up to it. */
   total: number;
   /** Sum of the line amounts; null as soon as one line could not be priced. */
   grossCents: number | null;
 }
 
-export const emptySummary = (): HoursSummary => ({ day: 0, p33: 0, p45: 0, p55: 0, p90: 0, overtime: 0, total: 0, grossCents: 0 });
+export const emptySummary = (): HoursSummary => ({ day: 0, p33: 0, p45: 0, p55: 0, p90: 0, overtime: 0, sick: 0, total: 0, grossCents: 0 });
 
 export function addLine(s: HoursSummary, l: PayLine): HoursSummary {
   const h = l.durationMs / HOUR;
   if (h > 0) {
-    if (l.overtime || l.kind === "day_overtime") s.overtime += h;
+    if (l.absence) s.sick += h;
+    else if (l.overtime || l.kind === "day_overtime") s.overtime += h;
     else if (l.kind === "day") s.day += h;
     else if (l.kind === "evening") s.p33 += h;
     else if (l.kind === "night" || l.kind === "weekend" || l.kind === "helgidagur") s.p45 += h;
@@ -42,7 +45,7 @@ export function addLine(s: HoursSummary, l: PayLine): HoursSummary {
 export function addSummary(a: HoursSummary, b: HoursSummary): HoursSummary {
   return {
     day: a.day + b.day, p33: a.p33 + b.p33, p45: a.p45 + b.p45, p55: a.p55 + b.p55, p90: a.p90 + b.p90, overtime: a.overtime + b.overtime,
-    total: a.total + b.total, grossCents: a.grossCents === null || b.grossCents === null ? null : a.grossCents + b.grossCents,
+    sick: a.sick + b.sick, total: a.total + b.total, grossCents: a.grossCents === null || b.grossCents === null ? null : a.grossCents + b.grossCents,
   };
 }
 
@@ -76,12 +79,12 @@ export function summarizeByDay(lines: PayLine[]): DaySummary[] {
   return [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, ls]) => ({ date, lines: ls, summary: summarizeLines(ls) }));
 }
 
-export const SUMMARY_COLUMNS = ["timabil", "nafn", "kennitala", "dagsetning", "dv", "alag_33", "alag_45", "alag_55", "alag_90", "yfirvinna", "samtals_klst", "laun_kr"] as const;
+export const SUMMARY_COLUMNS = ["timabil", "nafn", "kennitala", "dagsetning", "dv", "alag_33", "alag_45", "alag_55", "alag_90", "yfirvinna", "veikindi", "samtals_klst", "laun_kr"] as const;
 
 /** The summary as a CSV: one row per shift day, then a SAMTALS row per employee. Same encoding as the payroll CSV. */
 export function buildHoursSummaryCsv(periodKey: string, employees: EmployeeResult[]): string {
   const rows: string[] = [SUMMARY_COLUMNS.join(";")];
-  const nums = (s: HoursSummary) => [s.day, s.p33, s.p45, s.p55, s.p90, s.overtime, s.total].map((n) => csvNumber(n, 2)).concat(csvNumber(s.grossCents === null ? null : s.grossCents / 100, 2));
+  const nums = (s: HoursSummary) => [s.day, s.p33, s.p45, s.p55, s.p90, s.overtime, s.sick, s.total].map((n) => csvNumber(n, 2)).concat(csvNumber(s.grossCents === null ? null : s.grossCents / 100, 2));
   for (const e of employees) {
     for (const d of summarizeByDay(e.calc.lines)) rows.push([csvText(periodKey), csvText(e.name), csvText(e.kennitala), csvText(d.date), ...nums(d.summary)].join(";"));
     rows.push([csvText(periodKey), csvText(e.name), csvText(e.kennitala), "SAMTALS", ...nums(summarizeLines(e.calc.lines))].join(";"));

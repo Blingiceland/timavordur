@@ -276,6 +276,48 @@ describe("pairing issues belong to the period their punches fall in", () => {
   });
 });
 
+describe("sick leave (veikindi) is paid as if worked", () => {
+  // Friday 10.4.2026 20:00 – Saturday 03:00 at a bar: 4 h evening 33 %, 3 h bar night 55 %.
+  const sick = { id: "s1", kind: "sick" as const, start: Date.parse("2026-04-10T20:00:00Z"), end: Date.parse("2026-04-11T03:00:00Z") };
+
+  it("prices the shift by its windows, labels it Veikindi and keeps its hours out of the worked total", () => {
+    const r = run({ punches: [], absences: [sick] });
+    expect(r.lines.map((l) => [l.labelIs, l.durationMs / 3_600_000, l.absence, l.sourceId])).toEqual([
+      ["Veikindi · Vaktaálag 33% (kvöld)", 4, "sick", "absence:s1"],
+      ["Veikindi · Vaktaálag 55% (kráarnótt)", 3, "sick", "absence:s1"],
+    ]);
+    expect(kr(r.totals.grossCents)).toBe(4 * 2660 + 3 * 3100);
+    expect(r.totals.hours).toBe(0);
+    expect(r.totals.absenceHours).toBe(7);
+    expect(r.status).toBe("complete");
+    expect(r.issues.filter((i) => i.severity === "blocker")).toEqual([]);
+  });
+
+  it("is not a shift for the rest check and neither earns nor causes weekly overtime", () => {
+    // Week of 13.4.2026: Mon–Thu 08–17 (36 h) worked, Friday 08–16 sick plus the sick night, Saturday 10–14 worked: 40 h worked, 15 h sick.
+    const worked = [
+      ...shift("2026-04-13T08:00:00Z", "2026-04-13T17:00:00Z"), ...shift("2026-04-14T08:00:00Z", "2026-04-14T17:00:00Z"),
+      ...shift("2026-04-15T08:00:00Z", "2026-04-15T17:00:00Z"), ...shift("2026-04-16T08:00:00Z", "2026-04-16T17:00:00Z"),
+      ...shift("2026-04-18T10:00:00Z", "2026-04-18T14:00:00Z"),
+    ];
+    const friday = { id: "s2", kind: "sick" as const, start: Date.parse("2026-04-17T08:00:00Z"), end: Date.parse("2026-04-17T16:00:00Z") };
+    const sick = { id: "s1", kind: "sick" as const, start: Date.parse("2026-04-17T20:00:00Z"), end: Date.parse("2026-04-18T03:00:00Z") };
+    const r = run({ punches: worked, absences: [friday, sick], weeklyOvertimeHours: 40 });
+    expect(r.lines.filter((l) => l.absence).every((l) => !l.overtime)).toBe(true);
+    expect(r.lines.filter((l) => !l.absence && l.overtime)).toEqual([]); // 40 h worked exactly; the 15 sick hours do not push it over
+    expect(r.issues.map((i) => i.code)).not.toContain("short_rest"); // Saturday 10:00 follows the sick night, not a shift
+    expect(r.totals.hours).toBe(40);
+    expect(r.totals.absenceHours).toBe(15);
+  });
+
+  it("outside the period a sick shift is ignored, and one across the period start is clipped", () => {
+    const outside = { id: "s3", kind: "sick" as const, start: Date.parse("2026-04-27T10:00:00Z"), end: Date.parse("2026-04-27T16:00:00Z") };
+    const across = { id: "s4", kind: "sick" as const, start: Date.parse("2026-03-24T22:00:00Z"), end: Date.parse("2026-03-25T02:00:00Z") };
+    const r = run({ punches: [], absences: [outside, across] });
+    expect(r.lines.map((l) => [l.sourceId, l.start.slice(0, 16), l.durationMs / 3_600_000])).toEqual([["absence:s4", "2026-03-25T00:00", 2]]);
+  });
+});
+
 describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
   const week = () => [
     ...shift("2026-03-30T08:00:00Z", "2026-03-30T17:00:00Z"),

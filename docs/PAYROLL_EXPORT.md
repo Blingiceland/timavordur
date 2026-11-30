@@ -13,7 +13,7 @@ Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði
 | stada_uppgjors | `locked` eða `draft` |
 | starfsmadur_id, nafn, kennitala | Eins og skráð var við lokun |
 | dagsetning, upphaf, lok | Vinnudagur og ISO-tími (UTC = íslenskur tími) |
-| vinnulidur, tegund | T.d. „Vaktaálag 45% (helgi)“ / `weekend`, `salary`, `adjustment`. Vikuyfirvinna (aðeins ef kveikt er á `weeklyOvertimeHours` hjá fyrirtækinu; slökkt sjálfgefið) heldur nafni álagstímans: „Vaktaálag 45% (helgi) · yfirvinna“; dagvinnufólk utan 08–17: „Yfirvinna“ / `day_overtime` |
+| vinnulidur, tegund | T.d. „Vaktaálag 45% (helgi)“ / `weekend`, `salary`, `adjustment`. Vikuyfirvinna (aðeins ef kveikt er á `weeklyOvertimeHours` hjá fyrirtækinu; slökkt sjálfgefið) heldur nafni álagstímans: „Vaktaálag 45% (helgi) · yfirvinna“; dagvinnufólk utan 08–17: „Yfirvinna“ / `day_overtime`. Veikindi (greidd eins og unnin vakt) halda tegund og prósentu álagstímans með forskeytinu „Veikindi · “ (t.d. „Veikindi · Vaktaálag 33% (kvöld)“); `uppruni` er þá `absence:<id>` og klukkustundirnar eru ekki í unnum tímum SAMTALS-línunnar |
 | alag_pct, yfirvinna | Álagsprósenta sem greidd er (0 á yfirvinnulínum, sem greiðast á yfirvinnutaxta); 1 ef yfirvinna |
 | klst, taxti_kr, fjarhaed_kr | Magn, taxti og fjárhæð (2 aukastafir; tómt ef útreikning vantar) |
 | taxtautgafa, taxtastada | T.d. `2026-04` / `verified` |
@@ -27,7 +27,7 @@ Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði
 Sömu dálkar og í tímaskýrslunni og hjá bókaranum: DV, 33%, 45%, 55%, 90% og yfirvinna.
 
 - Slóð: `GET /api/{slug}/timesheets/export?period=YYYY-MM&uid=all|<uid>&view=summary`. Sami aðgangur og tímaskýrslan.
-- Ein lína á hvern vaktdag (vakt telst á þeim degi sem hún hefst) og síðan `SAMTALS`-lína á hvern starfsmann: `timabil; nafn; kennitala; dagsetning; dv; alag_33; alag_45; alag_55; alag_90; yfirvinna; samtals_klst; laun_kr`.
+- Ein lína á hvern vaktdag (vakt telst á þeim degi sem hún hefst) og síðan `SAMTALS`-lína á hvern starfsmann: `timabil; nafn; kennitala; dagsetning; dv; alag_33; alag_45; alag_55; alag_90; yfirvinna; veikindi; samtals_klst; laun_kr`. Veikindi eru greidd eins og unnin vakt en talin í eigin dálki; álagsdálkarnir, yfirvinna og veikindi leggjast saman í `samtals_klst`.
 - 45% nær yfir næturálag, helgarálag og helgidagaálag, sem eru sami taxtinn. Vikuyfirvinna og yfirvinna dagvinnufólks fara í `yfirvinna`, ekki í álagsdálkinn. `laun_kr` er autt ef einhver lína er óverðlögð.
 
 ## Skriftir (CSV)

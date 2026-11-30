@@ -54,8 +54,8 @@ describe("buildHoursSummaryCsv", () => {
     const csv = buildHoursSummaryCsv("2026-10", [{ uid: "u", name: "Anna", kennitala: "0101902349", calc }]);
     const rows = csv.slice(1).trim().split("\r\n");
     expect(rows[0]).toBe(SUMMARY_COLUMNS.join(";"));
-    expect(rows[1]).toBe("2026-10;Anna;0101902349;2026-10-30;1,00;7,00;0,00;3,33;0,00;0,00;11,33;34000,00");
-    expect(rows[3]).toBe("2026-10;Anna;0101902349;SAMTALS;1,00;7,00;3,00;6,33;0,00;0,00;17,33;52000,00");
+    expect(rows[1]).toBe("2026-10;Anna;0101902349;2026-10-30;1,00;7,00;0,00;3,33;0,00;0,00;0,00;11,33;34000,00");
+    expect(rows[3]).toBe("2026-10;Anna;0101902349;SAMTALS;1,00;7,00;3,00;6,33;0,00;0,00;0,00;17,33;52000,00");
     expect(rows).toHaveLength(4);
   });
 });
