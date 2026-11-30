@@ -12,6 +12,7 @@ import { writeAudit } from "../audit";
 import { HttpError } from "./http";
 import { adjustmentsCol, periodsCol, punchCol, staffCol } from "./refs";
 import { loadTermsByUid } from "./terms-store";
+import { withBirthDateFromKennitala } from "../payroll/terms";
 
 export type PeriodStatus = "draft" | "reviewed" | "locked";
 
@@ -78,7 +79,7 @@ export async function computePeriod(company: Company, key: string, opts: { uids?
     const s = doc.data();
     if (opts.uids && !opts.uids.includes(doc.id)) continue;
     const myPunches = punches.get(doc.id) ?? [];
-    const myTerms = terms.get(doc.id) ?? [];
+    const myTerms = withBirthDateFromKennitala(terms.get(doc.id) ?? [], s.ssn);
     // Include approved staff, and anyone else who has punches or terms (never silently drop work).
     if (s.status !== "approved" && myPunches.length === 0 && myTerms.length === 0) continue;
     const calc = calculateEmployeePeriod({

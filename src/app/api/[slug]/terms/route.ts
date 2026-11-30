@@ -5,11 +5,11 @@ import { atLeast, isAccessError, staffRef, verifyCompanyRole } from "@/lib/auth"
 import { requestIdOf, writeAudit } from "@/lib/audit";
 import { resolveRates } from "@/lib/payroll/rates";
 import { parseTermsInput } from "@/lib/payroll/terms-input";
-import { orlofBasisPoints, termsForDate } from "@/lib/payroll/terms";
+import { orlofBasisPoints, termsForDate, withBirthDateFromKennitala } from "@/lib/payroll/terms";
 import { accessFail, fail, handle, HttpError, json } from "@/lib/server/http";
 import { staffCol, termsCol } from "@/lib/server/refs";
 import { loadTermsByUid, termsFromDoc } from "@/lib/server/terms-store";
-import { isDate, isDocId, readJsonObject } from "@/lib/validation";
+import { birthDateFromKennitala, isDate, isDocId, readJsonObject } from "@/lib/validation";
 
 type Ctx = { params: Promise<{ slug: string }> };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -46,23 +46,26 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       const [staffSnap, terms] = await Promise.all([staffCol(access.company.id).where("status", "==", "approved").get(), loadTermsByUid(access.company.id)]);
       const next = `${Number(date.slice(0, 4)) + 1}-01-01`;
       const employees = staffSnap.docs.map((d) => {
-        const h = terms.get(d.id) ?? [];
+        // The profile's kennitala stands in for a birth date that was never typed.
+        const h = withBirthDateFromKennitala(terms.get(d.id) ?? [], d.data().ssn);
         const current = explain(h, date);
         return {
-          uid: d.id, name: d.data().name || "", current, nextYear: explain(h, next),
+          uid: d.id, name: d.data().name || "", current, nextYear: explain(h, next), birthDateFromKennitala: birthDateFromKennitala(d.data().ssn),
           needsPlacement: !current.ok || current.issues.some((c) => ["terms_needs_review", "missing_wage_class", "missing_employer_start_date", "missing_birth_date", "missing_working_arrangement"].includes(c)),
         };
       }).sort((a, b) => a.name.localeCompare(b.name, "is"));
       return json({ date, employees });
     }
     if (!isDocId(uid)) return fail("invalid_uid", 400);
-    const history = (await loadTermsByUid(access.company.id, [uid])).get(uid) ?? [];
+    const [byUid, staffDoc] = await Promise.all([loadTermsByUid(access.company.id, [uid]), staffRef(access.company.id, uid).get()]);
+    const history = byUid.get(uid) ?? [];
     history.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.recordedAt.localeCompare(b.recordedAt));
+    const inUse = withBirthDateFromKennitala(history, staffDoc.data()?.ssn);
     const next = `${Number(date.slice(0, 4)) + 1}-01-01`;
     return json({
       uid, date, history: isAdmin ? history : history.map(({ legacy: _l, ...t }) => { void _l; return t; }),
-      current: explain(history, date), nextYear: explain(history, next),
-      inForce: termsForDate(history, date)?.id ?? null,
+      current: explain(inUse, date), nextYear: explain(inUse, next),
+      inForce: termsForDate(inUse, date)?.id ?? null,
     });
   });
 }
@@ -87,11 +90,13 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       if (!staff.exists) throw new HttpError(404, "staff_not_found");
       const prevSnap = await tx.get(termsCol(access.company.id).where("uid", "==", v.uid));
       const prev = termsForDate(prevSnap.docs.map((d) => termsFromDoc(d.id, d.data())), v.effectiveFrom);
-      const doc = { ...v, status: "active", recordedAt: FieldValue.serverTimestamp(), recordedBy: access.decoded.uid, legacy: null };
+      // A birth date that was not typed is taken from the profile's kennitala.
+      const birthDate = v.birthDate ?? birthDateFromKennitala(staff.data()!.ssn);
+      const doc = { ...v, birthDate, status: "active", recordedAt: FieldValue.serverTimestamp(), recordedBy: access.decoded.uid, legacy: null };
       tx.set(ref, doc);
       writeAudit({
         companyId: access.company.id, actorUid: access.decoded.uid, actorRole: access.role, action: "terms.create",
-        targetType: "employmentTerms", targetId: ref.id, reason: v.reason, before: prev, after: { ...v, id: ref.id }, requestId: requestIdOf(req),
+        targetType: "employmentTerms", targetId: ref.id, reason: v.reason, before: prev, after: { ...v, birthDate, id: ref.id }, requestId: requestIdOf(req),
         versions: { supersedes: prev?.id ?? null },
       }, tx);
     });

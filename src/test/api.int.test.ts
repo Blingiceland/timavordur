@@ -470,6 +470,34 @@ describe("corrections replace the day's recorded shift", () => {
   });
 });
 
+describe("schedule edits", () => {
+  it("a manager moves a shift to another employee and changes its times; staff may not", async () => {
+    const created = await call(schedule.POST, { slug: "alpha", method: "POST", token: manager.token, body: { uid: staff.uid, date: "2026-12-10", startTime: "16:00", endTime: "23:00", notes: "bar" } });
+    expect(created.status).toBe(200);
+    expect((await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { shiftId: created.body.id, startTime: "17:00" } })).status).toBe(403);
+    expect((await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { shiftId: created.body.id, startTime: "17:00", endTime: "17:00" } })).status).toBe(400);
+    const r = await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { shiftId: created.body.id, uid: manager.uid, startTime: "18:00", endTime: "02:00" } });
+    expect(r.status).toBe(200);
+    const list = await call(schedule.GET, { slug: "alpha", path: "schedule", token: manager.token, query: "from=2026-12-10&to=2026-12-10" });
+    const sh = (list.body.shifts as { id: string; uid: string; startTime: string; endTime: string }[]).find((x) => x.id === created.body.id)!;
+    expect([sh.uid, sh.startTime, sh.endTime]).toEqual([manager.uid, "18:00", "02:00"]);
+  });
+});
+
+describe("birth date from kennitala", () => {
+  it("a missing birth date is taken from the employee's kennitala when terms are recorded and shown", async () => {
+    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "0706934619" });
+    const ok = await call(terms.POST, { slug: "alpha", method: "POST", token: admin.token, body: { uid: staff.uid, effectiveFrom: "2026-10-01", reason: "Samningur", workingArrangement: "shift", payType: "hourly", employmentPercentage: 100, wageClass: 6, employerStartDate: "2026-09-01" } });
+    expect(ok.status).toBe(200);
+    const doc = await adminDb.collection("tv_companies").doc(A).collection("employmentTerms").doc(String(ok.body.id)).get();
+    expect(doc.data()!.birthDate).toBe("1993-06-07");
+    const all = await call(terms.GET, { slug: "alpha", path: "terms", token: admin.token, query: "uid=all&date=2026-10-15" });
+    const row = (all.body.employees as { uid: string; birthDateFromKennitala: string | null; current: { issues: string[] } }[]).find((e) => e.uid === staff.uid)!;
+    expect(row.birthDateFromKennitala).toBe("1993-06-07");
+    expect(row.current.issues).not.toContain("missing_birth_date");
+  });
+});
+
 describe("timesheet export (Excel)", () => {
   it("staff export only their own shifts; admin exports everyone; others are refused", async () => {
     await seedPunch(A, staff.uid, "in", `${dayIn(2)}T22:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T06:00:00Z`);
