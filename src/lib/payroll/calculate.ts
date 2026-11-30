@@ -74,6 +74,12 @@ export interface CalculationInput {
   versions?: AgreementVersion[];
   /** Approved post-lock adjustments booked into this period. */
   adjustments?: { id: string; amountCents: number; description: string; originalPeriodKey: string; orlofEligible: boolean }[];
+  /**
+   * Hours per Monday-based week beyond which worked time is overtime (gr. 3.1.4 /
+   * 3.2.4). Absent or null: no weekly overtime at all — the employer's contracts do
+   * not carry it (Dillon/Pablo, 30.11.2026). Set per company to switch it on.
+   */
+  weeklyOvertimeHours?: number | null;
   /** Price the intervals only (single-shift estimate): no salary, additions or rest checks. */
   intervalsOnly?: boolean;
 }
@@ -161,8 +167,9 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
     slices.push(...sliceInterval(clipped, arrangementAt, input.businessType, rulesAt, extra));
   }
   slices.sort((a, b) => a.start - b.start);
-  const weeklyLimit = versions[0].rules.weeklyHoursBeforeOvertime;
-  slices = applyWeeklyOvertime(slices, weeklyLimit).filter((s) => s.start >= period.start && s.end <= period.end);
+  // Weekly overtime only when the employer has switched it on; otherwise every hour is paid by its window.
+  const weeklyLimit = input.weeklyOvertimeHours ?? null;
+  slices = (weeklyLimit ? applyWeeklyOvertime(slices, weeklyLimit) : slices).filter((s) => s.start >= period.start && s.end <= period.end);
 
   // 3. Price every slice with the rates in force on its own date.
   const rateCache = new Map<string, RateResolution>();

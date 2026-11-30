@@ -42,6 +42,8 @@ export interface Company {
   requireApproval: boolean;
   ipRestriction: IpRestriction;
   businessType?: BusinessType;          // "bar" | "restaurant" — gates the 55% night premium
+  /** Weekly overtime threshold in hours (e.g. 40). Unset or null = no weekly overtime; the employer's contracts do not carry it. */
+  weeklyOvertimeHours?: number | null;
   /** LEGACY, no longer used for pay — see employmentTerms. */
   wageCategories?: WageCategory[];
   /** "suspended" = closed by superadmin; every login and API call is refused. */

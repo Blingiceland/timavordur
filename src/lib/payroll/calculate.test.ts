@@ -248,7 +248,7 @@ describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
       ...shift("2026-04-03T08:00:00Z", "2026-04-03T09:00:00Z"), // Good Friday
       ...shift("2026-04-04T08:00:00Z", "2026-04-04T21:00:00Z"), // Saturday: 27+1+13 = 41h
     ];
-    const r = run({ punches });
+    const r = run({ punches, weeklyOvertimeHours: 40 });
     const ot = r.lines.filter((l) => l.overtime);
     expect(ot.reduce((s, l) => s + l.durationMs, 0)).toBe(3_600_000);
     // OT rate 344 000 × 1,0385% = 3 572,44 > weekend premium 2 900 → OT rate applies
@@ -256,6 +256,22 @@ describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
     expect([ot[0].labelIs, ot[0].labelEn]).toEqual(["Vaktaálag 45% (helgi) · yfirvinna", "Shift premium 45% (weekend) · overtime"]);
     // The bookkeeper CSV keeps its meaning: no premium paid on top, overtime flag set.
     expect([ot[0].pct, ot[0].overtime]).toEqual([0, true]);
+  });
+
+  it("without the employer's setting there is no weekly overtime: the 41st hour is ordinary premium time", () => {
+    const punches = [
+      ...shift("2026-03-30T08:00:00Z", "2026-03-30T17:00:00Z"),
+      ...shift("2026-03-31T08:00:00Z", "2026-03-31T17:00:00Z"),
+      ...shift("2026-04-01T08:00:00Z", "2026-04-01T17:00:00Z"),
+      ...shift("2026-04-03T08:00:00Z", "2026-04-03T09:00:00Z"),
+      ...shift("2026-04-04T08:00:00Z", "2026-04-04T21:00:00Z"),
+    ];
+    for (const r of [run({ punches }), run({ punches, weeklyOvertimeHours: null })]) {
+      expect(r.lines.some((l) => l.overtime)).toBe(false);
+      expect(r.totals.hours).toBe(41);
+      // Saturday 08–21 is paid as 13 h of 45% weekend premium, not 12 h + 1 h overtime.
+      expect(r.lines.filter((l) => l.date === "2026-04-04").reduce((s, l) => s + l.durationMs, 0)).toBe(13 * 3_600_000);
+    }
   });
 
   it("overtime lines always name the premium window they fall in, never just „Yfirvinna“", () => {
@@ -270,20 +286,20 @@ describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
       ["Vaktaálag 33% (kvöld) · yfirvinna", "Shift premium 33% (evening) · overtime", 2],
       ["Vaktaálag 55% (kráarnótt) · yfirvinna", "Shift premium 55% (bar night) · overtime", 4],
     ];
-    expect(otLabels(run({ punches }))).toEqual(expected);
+    expect(otLabels(run({ punches, weeklyOvertimeHours: 40 }))).toEqual(expected);
     // Same labels while terms are still missing and nothing can be priced.
-    expect(otLabels(run({ punches, terms: [] }))).toEqual(expected);
+    expect(otLabels(run({ punches, terms: [], weeklyOvertimeHours: 40 }))).toEqual(expected);
     // Custom terms show the employer's own percentages.
     const custom = baseTerms({
       agreementId: "custom", wageClass: null, employerStartDate: null, birthDate: null, personalDayRate: 3000,
       customRates: { eveningPct: 50, nightWeekendPct: 60, barNightPct: 70, helgidagurPct: 80, storhatidPct: 100, overtimePct: 100 },
     });
-    expect(otLabels(run({ punches, terms: [custom] })).map((l) => l[0])).toEqual(["Vaktaálag 50% (kvöld) · yfirvinna", "Vaktaálag 70% (kráarnótt) · yfirvinna"]);
+    expect(otLabels(run({ punches, terms: [custom], weeklyOvertimeHours: 40 })).map((l) => l[0])).toEqual(["Vaktaálag 50% (kvöld) · yfirvinna", "Vaktaálag 70% (kráarnótt) · yfirvinna"]);
   });
 
   it("weekday daytime hours beyond 40 read „Dagvinna · yfirvinna“", () => {
     const punches = [13, 14, 15, 16, 17].flatMap((d) => shift(`2026-04-${d}T08:00:00Z`, `2026-04-${d}T17:00:00Z`));
-    const ot = run({ punches }).lines.filter((l) => l.overtime);
+    const ot = run({ punches, weeklyOvertimeHours: 40 }).lines.filter((l) => l.overtime);
     expect(ot.map((l) => [l.labelIs, l.labelEn])).toEqual([["Dagvinna · yfirvinna", "Day work · overtime"]]);
   });
 
@@ -294,7 +310,7 @@ describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
       ...shift("2026-04-01T08:00:00Z", "2026-04-01T20:00:00Z"),
       ...shift("2026-04-03T10:00:00Z", "2026-04-03T16:00:00Z"), // 36h + 6h Good Friday → 2h OT
     ];
-    const r = run({ punches });
+    const r = run({ punches, weeklyOvertimeHours: 40 });
     const ot = r.lines.filter((l) => l.overtime);
     expect(ot.reduce((s, l) => s + l.durationMs, 0)).toBe(2 * 3_600_000);
     expect(ot[0].rateCents).toBe(Math.max(357244, 380000));
@@ -374,7 +390,7 @@ describe("custom terms outside a supported agreement", () => {
 
   it("weekly overtime uses the custom overtime percentage", () => {
     const punches = [13, 14, 15, 16, 17].flatMap((d) => shift(`2026-04-${String(d).padStart(2, "0")}T08:00:00Z`, `2026-04-${String(d).padStart(2, "0")}T17:00:00Z`));
-    const r = run({ terms: [custom()], punches });
+    const r = run({ terms: [custom()], punches, weeklyOvertimeHours: 40 });
     // 45 h Mon–Fri day work: 40 h at 3000, 5 h overtime at 6000.
     expect(kr(r.totals.grossCents)).toBe(40 * 3000 + 5 * 6000);
   });

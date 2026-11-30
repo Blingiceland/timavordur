@@ -33,6 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
       });
       const calc = calculateEmployeePeriod({
         uid: d.id, period, terms: terms.get(d.id) ?? [], businessType: company.businessType ?? "bar", now, mode: "planned", planned,
+        weeklyOvertimeHours: company.weeklyOvertimeHours ?? null,
       });
       return {
         uid: d.id, name: d.data().name || "", plannedShifts: planned.length, hours: calc.totals.hours,
