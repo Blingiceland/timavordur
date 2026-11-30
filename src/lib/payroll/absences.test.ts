@@ -9,7 +9,7 @@ describe("absenceSpan", () => {
   });
 
   it("ends a night shift the next morning", () => {
-    const s = absenceSpan("2026-10-03", "20:00", "03:00"); // Nomina's sick shift, 3.10.2026
+    const s = absenceSpan("2026-10-03", "20:00", "03:00"); // a Saturday night shift
     expect(new Date(s.end).toISOString()).toBe("2026-10-04T03:00:00.000Z");
     expect((s.end - s.start) / 3_600_000).toBe(7);
   });
