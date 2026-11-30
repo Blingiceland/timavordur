@@ -10,13 +10,13 @@ const base: EmploymentTerms = {
 
 describe("withBirthDateFromKennitala — the profile's kennitala stands in for a missing birth date", () => {
   it("fills a missing birth date from the kennitala", () => {
-    const [t] = withBirthDateFromKennitala([base], "0706934619");
-    expect(t.birthDate).toBe("1993-06-07");
+    const [t] = withBirthDateFromKennitala([base], "1506902399");
+    expect(t.birthDate).toBe("1990-06-15");
     expect(base.birthDate).toBeNull(); // the input is not mutated
   });
 
   it("leaves a recorded birth date alone and copes with no usable kennitala", () => {
-    expect(withBirthDateFromKennitala([{ ...base, birthDate: "1990-01-01" }], "0706934619")[0].birthDate).toBe("1990-01-01");
+    expect(withBirthDateFromKennitala([{ ...base, birthDate: "1990-01-01" }], "1506902399")[0].birthDate).toBe("1990-01-01");
     expect(withBirthDateFromKennitala([base], undefined)[0].birthDate).toBeNull();
     expect(withBirthDateFromKennitala([base], "")[0].birthDate).toBeNull();
     expect(withBirthDateFromKennitala([base], "4701692759")[0].birthDate).toBeNull();

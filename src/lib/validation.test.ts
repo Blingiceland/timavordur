@@ -3,9 +3,9 @@ import { birthDateFromKennitala } from "./validation";
 
 describe("birthDateFromKennitala", () => {
   it("reads day, month, year and century from a personal kennitala", () => {
-    expect(birthDateFromKennitala("0706934619")).toBe("1993-06-07");
-    expect(birthDateFromKennitala("070693-4619")).toBe("1993-06-07");
-    expect(birthDateFromKennitala(" 070693-4619 ")).toBe("1993-06-07");
+    expect(birthDateFromKennitala("1506902399")).toBe("1990-06-15");
+    expect(birthDateFromKennitala("150690-2399")).toBe("1990-06-15");
+    expect(birthDateFromKennitala(" 150690-2399 ")).toBe("1990-06-15");
     expect(birthDateFromKennitala("1201002390")).toBe("2000-01-12"); // century digit 0 → 2000s
     expect(birthDateFromKennitala("3112891239")).toBe("1989-12-31");
   });

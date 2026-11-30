@@ -9,6 +9,7 @@ import { ISSUE_TEXT, type IssueCode } from "@/lib/payroll/issues";
 import { formatKr, formatRate, fractionOfMonthly, hourlyFromMonthly, krToCents, parseKr, withPremium } from "@/lib/payroll/money";
 import { resolveRates } from "@/lib/payroll/rates";
 import type { EmploymentTerms } from "@/lib/payroll/terms";
+import BulkTerms from "./BulkTerms";
 
 type Lang = "is" | "en";
 const STEP_LABEL: Record<Step, [string, string]> = { start: ["Byrjun", "Start"], y1: ["1 ár", "1 yr"], y3: ["3 ár", "3 yrs"], y5: ["5 ár", "5 yrs"] };
@@ -289,6 +290,7 @@ function RatesInner() {
         {isAdmin && rows && (
           <div className="card" style={{ padding: 20 }}>
             <h2 style={{ fontSize: "1.05rem", marginTop: 0 }}>{is ? "Starfsfólk" : "Staff"} {missing.length > 0 && <span style={{ color: "var(--danger)", fontSize: "0.9rem" }}>· {missing.length} {is ? "vantar röðun / upplýsingar" : "need placement / data"}</span>}</h2>
+            <div style={{ marginBottom: 14 }}><BulkTerms api={api} lang={lang} onDone={loadAll} /></div>
             <div style={{ overflowX: "auto" }}>
               <table className="table" style={{ fontSize: "0.84rem" }}>
                 <thead><tr><th>{is ? "Nafn" : "Name"}</th><th>{is ? "Nú" : "Now"}</th><th>{is ? "Frá áramótum" : "From New Year"}</th><th></th></tr></thead>
