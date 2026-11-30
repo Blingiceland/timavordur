@@ -30,6 +30,8 @@ describe("timesheet CSV export", () => {
       ["2026-05-01", "20:00", "03:30", 7.5],
     ]);
     expect(shifts.reduce((s, x) => s + x.durationMs, 0)).toBe(c.totals.durationMs);
+    // The punches behind each shift, so a manager can replace exactly that shift.
+    expect(shifts.map((s) => s.punchIds)).toEqual([["a", "b"], ["c", "d"]]);
   });
 
   it("has BOM, Icelandic header, weekday, decimal comma and a total row", () => {

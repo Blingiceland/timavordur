@@ -4,7 +4,33 @@ import type { Role, Status, FieldLevel, BusinessType } from "@/lib/types";
 
 export type { Role, Status, FieldLevel, BusinessType };
 export type Lang = "is" | "en";
-export type Tab = "clock" | "team" | "staff" | "settings" | "swaps" | "corrections";
+export type Tab = "clock" | "team" | "staff" | "settings" | "swaps" | "corrections" | "skriftir";
+
+// ── Skriftir (staff bar tab) ─────────────────────────────────────────────────
+export interface SkriftEntryView {
+  id: string;
+  uid: string;
+  name: string;
+  date: string;
+  item: string;
+  amountKr: number;
+  amountCents: number;
+  createdBy: string;
+  createdAt: string;
+  replaces: string | null;
+  supersededBy: string | null;
+  voidedAt: string | null;
+  voidedBy: string | null;
+}
+
+export interface SkriftirView {
+  period: { key: string; start: string; endDateInclusive: string };
+  locked: boolean;
+  entries: SkriftEntryView[];
+  totals: { uid: string; name: string; count: number; amountKr: number }[];
+  myRole: string;
+  now: string;
+}
 
 // ── Punch corrections ────────────────────────────────────────────────────────
 /** A recorded shift (or lone punch) on a day; ISO times, null where a punch is missing. */

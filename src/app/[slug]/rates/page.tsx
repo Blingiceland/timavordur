@@ -18,7 +18,7 @@ interface Explain {
   wageClass?: number; step?: Step; stepBasis?: string; managementRole?: boolean; minimumMonthly?: number; minimumDayCents?: number;
   basis?: "minimum" | "personal"; dayCents?: number; overtimeCents?: number; orlofBp?: number;
 }
-interface EmployeeRow { uid: string; name: string; current: Explain; nextYear: Explain; needsPlacement: boolean }
+interface EmployeeRow { uid: string; name: string; current: Explain; nextYear: Explain; needsPlacement: boolean; birthDateFromKennitala?: string | null }
 interface TermsRecord { id: string; effectiveFrom: string; recordedAt: string; reason: string; status: string; wageClass: number | null; workingArrangement: string | null; payType: string; employmentPercentage: number | null; personalDayRate: number | null; monthlySalary: number | null }
 
 const EMPTY_FORM = {
@@ -125,6 +125,10 @@ function RatesInner() {
     if (r.res.ok) setHistory(r.d.history);
   }, [api]);
   useEffect(() => { if (sel && isAdmin) loadHistory(sel); }, [sel, isAdmin, loadHistory]);
+
+  // The profile's kennitala fills the birth date unless one is typed.
+  const fromKennitala = rows?.find(r => r.uid === sel)?.birthDateFromKennitala ?? null;
+  useEffect(() => { if (fromKennitala) setForm(f => (f.birthDate ? f : { ...f, birthDate: fromKennitala })); }, [sel, fromKennitala]);
 
   const selectYear = (y: 2026 | 2027) => { setYear(y); setDate(y === 2027 ? "2027-01-01" : (new Date().getUTCFullYear() === 2026 ? new Date().toISOString().slice(0, 10) : "2026-04-01")); };
 
@@ -328,7 +332,7 @@ function RatesInner() {
                 ["employmentPercentage", is ? "Starfshlutfall %" : "Employment %", "number"],
               ] as const).filter(([k]) => form.agreement === "efling" || ["effectiveFrom", "employmentPercentage"].includes(k)).map(([k, label, type]) => (
                 <label key={k} className="form-group" style={{ margin: 0 }}>
-                  <span className="form-label">{label}</span>
+                  <span className="form-label">{label}{k === "birthDate" && fromKennitala && form.birthDate === fromKennitala ? <span className="text-muted"> · {is ? "úr kennitölu" : "from kennitala"}</span> : null}</span>
                   <input className="form-input" type={type} value={String(form[k])} onChange={e => setForm(f => ({ ...f, [k]: e.target.value }))} />
                 </label>
               ))}

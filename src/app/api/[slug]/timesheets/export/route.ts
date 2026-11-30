@@ -3,6 +3,7 @@ import { atLeast, isAccessError, verifyCompanyRole } from "@/lib/auth";
 import { requestIdOf, writeAudit } from "@/lib/audit";
 import { isPeriodKey } from "@/lib/payroll/punches";
 import { buildTimesheetCsv } from "@/lib/payroll/timesheet-csv";
+import { buildHoursSummaryCsv } from "@/lib/payroll/hours-summary";
 import { accessFail, fail, handle } from "@/lib/server/http";
 import { readPeriod } from "@/lib/server/payroll-service";
 import { isDocId } from "@/lib/validation";
@@ -27,15 +28,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
     const uidParam = url.searchParams.get("uid") || decoded.uid;
     if (uidParam !== decoded.uid && !atLeast(role, "admin")) return fail("forbidden", 403);
     if (uidParam !== "all" && !isDocId(uidParam)) return fail("invalid_uid", 400);
+    // view=summary: hours by pay category (DV/33/45/55) per shift day and employee, instead of one row per shift.
+    const wanted = url.searchParams.get("view") || "shifts";
+    if (wanted !== "shifts" && wanted !== "summary") return fail("invalid_view", 400);
 
     const view = await readPeriod(company, key, { uids: uidParam === "all" ? undefined : [uidParam] });
-    const csv = buildTimesheetCsv(view.employees);
+    const csv = wanted === "summary" ? buildHoursSummaryCsv(key, view.employees) : buildTimesheetCsv(view.employees);
     await writeAudit({
       companyId: company.id, actorUid: decoded.uid, actorRole: role, action: "timesheet.export",
-      targetType: "payrollPeriod", targetId: key, after: { status: view.status, uid: uidParam, employees: view.employees.length }, requestId: requestIdOf(req),
+      targetType: "payrollPeriod", targetId: key, after: { status: view.status, uid: uidParam, employees: view.employees.length, view: wanted }, requestId: requestIdOf(req),
     });
     const who = uidParam === "all" ? "" : `_${asciiName(view.employees[0]?.name || "starfsmadur")}`;
-    const name = `timaskyrsla_${company.slug}_${key}${who}${view.status === "locked" ? "" : "_DROG"}.csv`;
+    const name = `${wanted === "summary" ? "samantekt" : "timaskyrsla"}_${company.slug}_${key}${who}${view.status === "locked" ? "" : "_DROG"}.csv`;
     return new Response(csv, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",

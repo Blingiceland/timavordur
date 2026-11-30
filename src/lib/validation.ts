@@ -50,6 +50,23 @@ export function isOptionalKennitala(val: unknown): boolean {
   return typeof val === "string" && KENNITALA_RE.test(val.trim());
 }
 
+const KENNITALA_CENTURY: Record<string, number> = { "8": 1800, "9": 1900, "0": 2000 };
+
+/**
+ * The birth date a personal kennitala encodes (DDMMYY-NNNC; the last digit is the
+ * century: 9 → 1900s, 0 → 2000s). Null for a company kennitala (day + 40), an
+ * impossible date or anything that is not a kennitala. The checksum is not verified.
+ */
+export function birthDateFromKennitala(val: unknown): string | null {
+  if (typeof val !== "string") return null;
+  const digits = val.trim().replace("-", "");
+  if (!/^\d{10}$/.test(digits)) return null;
+  const century = KENNITALA_CENTURY[digits[9]];
+  if (century === undefined) return null;
+  const date = `${century + Number(digits.slice(4, 6))}-${digits.slice(2, 4)}-${digits.slice(0, 2)}`;
+  return isDate(date) ? date : null;
+}
+
 export function isEnum<T extends string>(val: unknown, allowed: readonly T[]): val is T {
   return typeof val === "string" && (allowed as readonly string[]).includes(val);
 }

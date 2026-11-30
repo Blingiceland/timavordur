@@ -17,6 +17,8 @@ export interface TimesheetShift {
   end: string;
   durationMs: number;
   open: boolean;
+  /** The punches the shift is built from — what a correction of exactly this shift replaces. */
+  punchIds: string[];
 }
 
 /** Worked shifts of one employee, in time order (salary/adjustment lines are skipped). */
@@ -26,12 +28,13 @@ export function shiftsFromLines(lines: EmployeeResult["calc"]["lines"]): Timeshe
     if (l.durationMs <= 0) continue;
     const s = byShift.get(l.sourceId);
     if (!s) {
-      byShift.set(l.sourceId, { date: l.date, start: l.start, end: l.end, durationMs: l.durationMs, open: l.estimate });
+      byShift.set(l.sourceId, { date: l.date, start: l.start, end: l.end, durationMs: l.durationMs, open: l.estimate, punchIds: [...l.punchIds] });
     } else {
       if (l.start < s.start) { s.start = l.start; s.date = l.date; }
       if (l.end > s.end) s.end = l.end;
       s.durationMs += l.durationMs;
       s.open ||= l.estimate;
+      for (const id of l.punchIds) if (!s.punchIds.includes(id)) s.punchIds.push(id);
     }
   }
   return [...byShift.values()].sort((a, b) => a.start.localeCompare(b.start));

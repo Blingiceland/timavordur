@@ -5,8 +5,9 @@ import { useParams } from "next/navigation";
 import { auth, googleProvider } from "@/lib/firebase";
 import { signInWithPopup, signInWithRedirect, signInWithCustomToken, getRedirectResult, signOut, onAuthStateChanged, User } from "firebase/auth";
 import { useTheme } from "@/lib/theme";
+import { periodContaining, shiftPeriodKey } from "@/lib/payroll/punches";
 
-import type { FieldLevel, Lang, Tab, TeamMember, PortalData, PortalShift, SwapRequest, SwapShift, BusinessType, Correction, DayShift } from "./_portal/types";
+import type { FieldLevel, Lang, Tab, TeamMember, PortalData, PortalShift, SwapRequest, SwapShift, BusinessType, Correction, DayShift, SkriftEntryView, SkriftirView } from "./_portal/types";
 import {
   roleLabel, roleColor, atLeast, errText, profilePayload,
   ALL_REG_FIELDS, T,
@@ -16,6 +17,18 @@ import { StaffFormFields } from "./_portal/StaffFormFields";
 import { DataControls } from "./_portal/DataControls";
 import { CompleteProfile } from "./_portal/CompleteProfile";
 import { OnboardingCard, type OnboardingState } from "./_portal/Onboarding";
+
+const SK_ERR: Record<string, [string, string]> = {
+  item_required: ["Skrifaðu hvað var tekið", "Enter what was taken"],
+  invalid_amount: ["Ógild upphæð", "Invalid amount"],
+  invalid_date: ["Ógild dagsetning", "Invalid date"],
+  future_date: ["Dagsetning í framtíðinni", "The date is in the future"],
+  period_locked: ["Tímabilið er læst", "The period is locked"],
+  not_allowed: ["Aðeins má lagfæra eigin færslu samdægurs", "Only your own entry, on the day it was recorded"],
+  already_changed: ["Færslunni hefur þegar verið breytt", "The entry was already changed"],
+  manager_required: ["Aðeins vaktstjóri skráir á aðra", "Only a manager records for others"],
+  staff_not_found: ["Starfsmaður fannst ekki", "Employee not found"],
+};
 
 export default function CompanyPortal() {
   const { slug } = useParams() as { slug: string };
@@ -38,6 +51,12 @@ export default function CompanyPortal() {
   const [swapToId, setSwapToId] = useState("");
   // Punch corrections
   const [corrections, setCorrections] = useState<Correction[]>([]);
+  // Skriftir (staff bar tab)
+  const [skriftir, setSkriftir] = useState<SkriftirView | null>(null);
+  const [skOffset, setSkOffset] = useState(0);
+  const [skForm, setSkForm] = useState({ uid: "", date: "", item: "", amountKr: "" });
+  const [skEdit, setSkEdit] = useState<{ id: string; date: string; item: string; amountKr: string } | null>(null);
+  const [skBusy, setSkBusy] = useState(false);
   const [corrForm, setCorrForm] = useState({ date: "", inTime: "", outTime: "", reason: "" });
   // Approver's ticks on the day's shifts ("<correctionId>:<first punch id>" → ticked); unset = the default.
   const [corrPick, setCorrPick] = useState<Record<string, boolean>>({});
@@ -191,11 +210,55 @@ export default function CompanyPortal() {
     } catch { /* non-critical */ }
   }, [user, slug]);
 
+  const fetchSkriftir = useCallback(async () => {
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const key = shiftPeriodKey(periodContaining(Date.now()).key, skOffset);
+      const manager = ["manager", "admin", "owner"].includes(portal?.role || "");
+      const res = await fetch(`/api/${slug}/skriftir?period=${key}&uid=${manager ? "all" : user.uid}`, { headers: { Authorization: `Bearer ${token}` } });
+      const d = await res.json();
+      if (res.ok) setSkriftir(d);
+    } catch { /* the tab shows what it has */ }
+  }, [user, slug, skOffset, portal?.role]);
+  useEffect(() => {
+    if (user && portal?.status === "approved" && tab === "skriftir") fetchSkriftir();
+  }, [user, portal?.status, tab, fetchSkriftir]);
+
   useEffect(() => {
     if (user && portal?.status === "approved") { fetchShifts(); fetchSwaps(); fetchCorrections(); }
   }, [user, portal?.status, fetchShifts, fetchSwaps, fetchCorrections]);
 
   const showMsg = (text: string, ok = true) => { setMsg({ text, ok }); setTimeout(() => setMsg(null), 4000); };
+
+  // Skriftir: record, correct (a new entry supersedes the old) and remove (void).
+  const skApi = async (method: "POST" | "PATCH" | "DELETE", body: Record<string, unknown>) => {
+    if (!user) return false;
+    setSkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/skriftir`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { showMsg(SK_ERR[d.error]?.[lang === "en" ? 1 : 0] ?? `${lang === "en" ? "Error" : "Villa"}: ${d.error || res.status}`, false); return false; }
+      await fetchSkriftir();
+      return true;
+    } catch { showMsg(lang === "en" ? "Network error" : "Netvilla", false); return false; }
+    finally { setSkBusy(false); }
+  };
+  const createSkrift = async () => {
+    const body: Record<string, unknown> = { item: skForm.item, amountKr: skForm.amountKr };
+    if (skForm.date) body.date = skForm.date;
+    if (skForm.uid && skForm.uid !== user?.uid) body.uid = skForm.uid;
+    if (await skApi("POST", body)) { showMsg(lang === "en" ? "✅ Recorded" : "✅ Skráð"); setSkForm(f => ({ ...f, item: "", amountKr: "" })); }
+  };
+  const saveSkEdit = async () => {
+    if (!skEdit) return;
+    if (await skApi("PATCH", { id: skEdit.id, item: skEdit.item, amountKr: skEdit.amountKr, date: skEdit.date })) { showMsg(lang === "en" ? "✅ Corrected" : "✅ Lagfært"); setSkEdit(null); }
+  };
+  const voidSkrift = async (id: string) => {
+    if (!window.confirm(lang === "en" ? "Remove this entry?" : "Fjarlægja þessa færslu?")) return;
+    if (await skApi("DELETE", { id })) showMsg(lang === "en" ? "✅ Removed" : "✅ Fjarlægt");
+  };
 
   const approvedPlaces = (portal?.memberships || []).filter(m => m.status === "approved");
   const openPlace = approvedPlaces.find(m => m.isPunchedIn);
@@ -705,6 +768,7 @@ export default function CompanyPortal() {
       { key: "clock" as Tab, label: t.tabClock, show: true },
       { key: "swaps" as Tab, label: lang === "is" ? "Vaktaskipti" : "Swaps", show: true },
       { key: "corrections" as Tab, label: lang === "is" ? "Leiðréttingar" : "Corrections", show: true },
+      { key: "skriftir" as Tab, label: lang === "is" ? "Skriftir" : "Bar tab", show: true },
       { key: "team" as Tab, label: t.tabTeam, show: canSeeTeam },
       { key: "staff" as Tab, label: t.tabStaff, show: canManage },
       { key: "settings" as Tab, label: t.tabSettings, show: isOwner },
@@ -1122,6 +1186,123 @@ export default function CompanyPortal() {
         )}
 
         {/* ── TEAM TAB ───────────────────────────────────────────────────── */}
+        {tab === "skriftir" && (() => {
+          const me = user.uid;
+          const todayYmd = new Date().toISOString().slice(0, 10);
+          const nowDay = (skriftir?.now || new Date().toISOString()).slice(0, 10);
+          const locked = !!skriftir?.locked;
+          const entries = skriftir?.entries || [];
+          const mine = entries.filter(e => e.uid === me);
+          const standing = (list: SkriftEntryView[]) => list.filter(e => !e.supersededBy && !e.voidedAt);
+          const sum = (list: SkriftEntryView[]) => standing(list).reduce((s, e) => s + e.amountKr, 0);
+          const fmtKr = (n: number) => `${n.toLocaleString(lang === "en" ? "en-GB" : "is-IS", { maximumFractionDigits: 0 })} kr`;
+          const periodLabel = skriftir ? `${fmtCorrDate(skriftir.period.start)} – ${fmtCorrDate(skriftir.period.endDateInclusive)}` : "…";
+          const people = [...new Map(entries.map(e => [e.uid, e.name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "is"));
+          const row = (e: SkriftEntryView) => {
+            const gone = !!e.supersededBy || !!e.voidedAt;
+            const editable = !gone && !locked && (canSeeTeam || (e.uid === me && e.createdAt.slice(0, 10) === nowDay));
+            const tag = e.voidedAt ? (lang === "en" ? "removed" : "fjarlægt") : e.supersededBy ? (lang === "en" ? "corrected" : "lagfært") : e.replaces ? (lang === "en" ? "correction" : "lagfæring") : "";
+            return (
+              <div key={e.id} style={{ padding: "8px 10px", background: "var(--bg-surface)", borderRadius: "var(--radius-md)", fontSize: "0.85rem", opacity: gone ? 0.6 : 1 }}>
+                {skEdit?.id === e.id ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, alignItems: "center" }}>
+                    <input type="date" className="form-input" max={todayYmd} value={skEdit.date} onChange={ev => setSkEdit(f => f && { ...f, date: ev.target.value })} />
+                    <input className="form-input" value={skEdit.item} onChange={ev => setSkEdit(f => f && { ...f, item: ev.target.value })} />
+                    <input className="form-input" inputMode="decimal" value={skEdit.amountKr} onChange={ev => setSkEdit(f => f && { ...f, amountKr: ev.target.value })} />
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button className="btn btn--primary btn--sm" disabled={skBusy} onClick={saveSkEdit}>{lang === "en" ? "Save" : "Vista"}</button>
+                      <button className="btn btn--ghost btn--sm" onClick={() => setSkEdit(null)}>{lang === "en" ? "Cancel" : "Hætta við"}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <div style={{ textDecoration: gone ? "line-through" : "none" }}>
+                      <strong>{fmtCorrDate(e.date)}</strong> · {e.item} · {fmtKr(e.amountKr)}
+                      {e.createdBy !== e.uid && <span className="text-muted"> · {lang === "en" ? "recorded by a manager" : "skráð af vaktstjóra"}</span>}
+                    </div>
+                    {tag && <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{tag}</span>}
+                    {editable && (
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button className="btn btn--ghost btn--sm" disabled={skBusy} onClick={() => setSkEdit({ id: e.id, date: e.date, item: e.item, amountKr: String(e.amountKr) })}>{lang === "en" ? "Correct" : "Lagfæra"}</button>
+                        <button className="btn btn--ghost btn--sm" disabled={skBusy} onClick={() => voidSkrift(e.id)}>{lang === "en" ? "Remove" : "Fjarlægja"}</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          };
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 18, maxWidth: 720 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button className="btn btn--ghost btn--sm" aria-label={lang === "en" ? "Previous period" : "Fyrra tímabil"} onClick={() => setSkOffset(o => o - 1)}>‹</button>
+                <span style={{ fontSize: "0.9rem", minWidth: 200, textAlign: "center" }} aria-live="polite">{periodLabel}{locked ? (lang === "en" ? " · locked" : " · læst") : ""}</span>
+                <button className="btn btn--ghost btn--sm" aria-label={lang === "en" ? "Next period" : "Næsta tímabil"} onClick={() => setSkOffset(o => o + 1)} disabled={skOffset >= 0}>›</button>
+              </div>
+
+              <div className="card" style={{ padding: 20 }}>
+                <div style={{ fontSize: "0.95rem", fontWeight: 600, marginBottom: 6 }}>{lang === "en" ? "Put on my tab" : "Skrifa á mig"}</div>
+                <p className="text-secondary" style={{ fontSize: "0.85rem", marginBottom: 14 }}>
+                  {lang === "en"
+                    ? "What you take at the bar: the item and its price. You can correct an entry the same day; the owner sees every change. The total is settled through payroll."
+                    : "Það sem þú tekur á barnum: vara og verð. Þú getur lagfært færslu samdægurs; eigandi sér allar breytingar. Samtalan er gerð upp í launum."}
+                </p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 10 }}>
+                  {canSeeTeam && (
+                    <div className="form-group" style={{ margin: 0, gridColumn: "1 / -1" }}>
+                      <label className="form-label">{lang === "en" ? "Employee" : "Starfsmaður"}</label>
+                      <select className="form-input" value={skForm.uid || me} onChange={e => setSkForm(f => ({ ...f, uid: e.target.value }))}>
+                        <option value={me}>{lang === "en" ? "Myself" : "Ég sjálf/ur"}</option>
+                        {editableTeam.filter(m => m.uid !== me).map(m => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">{lang === "en" ? "Date" : "Dagur"}</label>
+                    <input type="date" className="form-input" max={todayYmd} value={skForm.date || todayYmd} onChange={e => setSkForm(f => ({ ...f, date: e.target.value }))} />
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">{lang === "en" ? "Item" : "Vara"}</label>
+                    <input className="form-input" placeholder={lang === "en" ? "e.g. beer, pizza" : "t.d. bjór, pizza"} value={skForm.item} onChange={e => setSkForm(f => ({ ...f, item: e.target.value }))} />
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">{lang === "en" ? "Price (kr)" : "Verð (kr)"}</label>
+                    <input className="form-input" inputMode="decimal" placeholder="1200" value={skForm.amountKr} onChange={e => setSkForm(f => ({ ...f, amountKr: e.target.value }))} />
+                  </div>
+                </div>
+                <button className="btn btn--primary" style={{ marginTop: 12, justifyContent: "center" }} disabled={skBusy || locked || !skForm.item.trim() || !skForm.amountKr.trim()} onClick={createSkrift}>{skBusy ? "…" : (lang === "en" ? "Record" : "Skrá")}</button>
+              </div>
+
+              <div className="card" style={{ padding: 20 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10, gap: 10 }}>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600 }}>{lang === "en" ? "My tab" : "Mínar skriftir"}</div>
+                  <div style={{ fontWeight: 700 }}>{fmtKr(sum(mine))}</div>
+                </div>
+                {mine.length === 0
+                  ? <div className="text-muted" style={{ fontSize: "0.85rem" }}>{lang === "en" ? "No entries this period" : "Engar færslur á tímabilinu"}</div>
+                  : <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>{mine.map(row)}</div>}
+              </div>
+
+              {canSeeTeam && (
+                <div className="card card--brand" style={{ padding: 20 }}>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 600, marginBottom: 10 }}>{lang === "en" ? "Everyone" : "Allir starfsmenn"} · {fmtKr(sum(entries))}</div>
+                  {people.length === 0
+                    ? <div className="text-muted" style={{ fontSize: "0.85rem" }}>{lang === "en" ? "No entries this period" : "Engar færslur á tímabilinu"}</div>
+                    : people.map(([uid, name]) => {
+                      const list = entries.filter(e => e.uid === uid);
+                      return (
+                        <details key={uid} style={{ marginBottom: 8 }}>
+                          <summary style={{ cursor: "pointer", fontSize: "0.9rem" }}><strong>{name}</strong> · {standing(list).length} · {fmtKr(sum(list))}</summary>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>{list.map(row)}</div>
+                        </details>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {tab === "team" && (
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
             <table className="table">

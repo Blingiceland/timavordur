@@ -77,3 +77,45 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     return json({ ok: true });
   });
 }
+
+// PATCH — change a single shift's employee, date, times or note (manager+).
+// Recurring shifts are not touched here; they are edited through their template.
+// A pending swap of the shift notices the change at approval (sameShift).
+export async function PATCH(req: NextRequest, { params }: Ctx) {
+  const { slug } = await params;
+  return handle("schedule PATCH", { slug }, async () => {
+    const access = await verifyCompanyRole(req, slug, "manager");
+    if (isAccessError(access)) return accessFail(access);
+    const body = await readJsonObject(req);
+    if (!body || !isDocId(body.shiftId)) return fail("shiftId_required", 400);
+    const ref = shiftsCol(access.company.id).doc(body.shiftId);
+    const snap = await ref.get();
+    if (!snap.exists) return fail("not_found", 404);
+    const before = snap.data()!;
+
+    const updates: Record<string, unknown> = {};
+    if (body.uid !== undefined) {
+      if (!isDocId(body.uid)) return fail("invalid_shift", 400);
+      const target = await staffRef(access.company.id, body.uid).get();
+      if (!target.exists || target.data()!.status !== "approved") return fail("staff_not_found", 404);
+      updates.uid = body.uid;
+      updates.name = target.data()!.name || "";
+    }
+    if (body.date !== undefined) { if (!isDate(body.date)) return fail("invalid_shift", 400); updates.date = body.date; }
+    if (body.startTime !== undefined) { if (!isTime(body.startTime)) return fail("invalid_shift", 400); updates.startTime = body.startTime; }
+    if (body.endTime !== undefined) { if (!isTime(body.endTime)) return fail("invalid_shift", 400); updates.endTime = body.endTime; }
+    if (body.notes !== undefined) updates.notes = cleanStr(body.notes, 200);
+    if (Object.keys(updates).length === 0) return fail("nothing_to_update", 400);
+    const startTime = (updates.startTime ?? before.startTime) as string;
+    const endTime = (updates.endTime ?? before.endTime) as string;
+    if (startTime === endTime) return fail("zero_length_shift", 400);
+    updates.crossesMidnight = endTime <= startTime;
+
+    await ref.update({ ...updates, updatedBy: access.decoded.uid, updatedAt: FieldValue.serverTimestamp() });
+    await writeAudit({
+      companyId: access.company.id, actorUid: access.decoded.uid, actorRole: access.role, action: "schedule.update", targetType: "shift", targetId: ref.id,
+      before, after: { ...before, ...updates }, requestId: requestIdOf(req),
+    });
+    return json({ ok: true });
+  });
+}

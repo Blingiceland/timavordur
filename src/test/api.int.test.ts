@@ -13,6 +13,8 @@ import * as corrections from "@/app/api/[slug]/corrections/route";
 import * as swaps from "@/app/api/[slug]/swaps/route";
 import * as payroll from "@/app/api/[slug]/payroll/route";
 import * as exportRoute from "@/app/api/[slug]/payroll/export/route";
+import * as skriftir from "@/app/api/[slug]/skriftir/route";
+import * as skriftirExport from "@/app/api/[slug]/skriftir/export/route";
 import * as preview from "@/app/api/[slug]/payroll/preview/route";
 import * as terms from "@/app/api/[slug]/terms/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
@@ -467,6 +469,73 @@ describe("corrections replace the day's recorded shift", () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const n = await adminDb.collection("tv_companies").doc(A).collection("punchRecords").where("uid", "==", staff.uid).get();
     expect(n.size).toBe(4);
+  });
+});
+
+describe("skriftir — the staff bar tab", () => {
+  const post = (token: string, body: Record<string, unknown>) => call(skriftir.POST, { slug: "alpha", method: "POST", token, body });
+  const NOW_KEY = periodContaining(Date.now()).key;
+
+  it("own entries are recorded, corrected the same day and summed; another person's need a manager", async () => {
+    const a = await post(staff.token, { item: "Bjór", amountKr: 1200 });
+    expect(a.status).toBe(200);
+    expect((await post(staff.token, { item: "Bjór", amountKr: 1200, uid: manager.uid })).status).toBe(403);
+    expect((await post(manager.token, { item: "Pizza", amountKr: 2490, uid: staff.uid })).status).toBe(200);
+    expect((await post(staff.token, { item: "", amountKr: 100 })).status).toBe(400);
+    expect((await post(staff.token, { item: "Kók", amountKr: 0 })).status).toBe(400);
+
+    const fix = await call(skriftir.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { id: a.body.id, amountKr: 1500 } });
+    expect(fix.status).toBe(200);
+    expect((await call(skriftir.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { id: a.body.id, amountKr: 1 } })).status).toBe(409);
+
+    const mine = await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: staff.token });
+    expect(mine.status).toBe(200);
+    expect(mine.body.totals).toEqual([{ uid: staff.uid, name: expect.any(String), count: 2, amountCents: 399_000, amountKr: 3990 }]);
+    expect((mine.body.entries as { supersededBy: string | null }[]).filter((e) => e.supersededBy)).toHaveLength(1);
+    expect((await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: staff.token, query: "uid=all" })).status).toBe(403);
+    expect((await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: manager.token, query: "uid=all" })).status).toBe(200);
+
+    const gone = await call(skriftir.DELETE, { slug: "alpha", method: "DELETE", token: owner.token, body: { id: fix.body.id } });
+    expect(gone.status).toBe(200);
+    const csv = await call(skriftirExport.GET, { slug: "alpha", path: "skriftir/export", token: admin.token, query: `period=${NOW_KEY}` });
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain(";Pizza;2490,00;");
+    expect(csv.text).toContain(";SAMTALS;2490,00;");
+    expect((await call(skriftirExport.GET, { slug: "alpha", path: "skriftir/export", token: manager.token, query: `period=${NOW_KEY}` })).status).toBe(403);
+  });
+
+  it("nothing can be added to, corrected in or removed from a locked period", async () => {
+    await adminDb.collection("tv_companies").doc(A).collection("payrollPeriods").doc(LAST).set({ status: "locked" });
+    const r = await post(staff.token, { item: "Bjór", amountKr: 1200, date: dayIn(1) });
+    expect(r.status).toBe(409); expect(r.body.error).toBe("period_locked");
+  });
+});
+
+describe("schedule edits", () => {
+  it("a manager moves a shift to another employee and changes its times; staff may not", async () => {
+    const created = await call(schedule.POST, { slug: "alpha", method: "POST", token: manager.token, body: { uid: staff.uid, date: "2026-12-10", startTime: "16:00", endTime: "23:00", notes: "bar" } });
+    expect(created.status).toBe(200);
+    expect((await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { shiftId: created.body.id, startTime: "17:00" } })).status).toBe(403);
+    expect((await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { shiftId: created.body.id, startTime: "17:00", endTime: "17:00" } })).status).toBe(400);
+    const r = await call(schedule.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { shiftId: created.body.id, uid: manager.uid, startTime: "18:00", endTime: "02:00" } });
+    expect(r.status).toBe(200);
+    const list = await call(schedule.GET, { slug: "alpha", path: "schedule", token: manager.token, query: "from=2026-12-10&to=2026-12-10" });
+    const sh = (list.body.shifts as { id: string; uid: string; startTime: string; endTime: string }[]).find((x) => x.id === created.body.id)!;
+    expect([sh.uid, sh.startTime, sh.endTime]).toEqual([manager.uid, "18:00", "02:00"]);
+  });
+});
+
+describe("birth date from kennitala", () => {
+  it("a missing birth date is taken from the employee's kennitala when terms are recorded and shown", async () => {
+    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "0706934619" });
+    const ok = await call(terms.POST, { slug: "alpha", method: "POST", token: admin.token, body: { uid: staff.uid, effectiveFrom: "2026-10-01", reason: "Samningur", workingArrangement: "shift", payType: "hourly", employmentPercentage: 100, wageClass: 6, employerStartDate: "2026-09-01" } });
+    expect(ok.status).toBe(200);
+    const doc = await adminDb.collection("tv_companies").doc(A).collection("employmentTerms").doc(String(ok.body.id)).get();
+    expect(doc.data()!.birthDate).toBe("1993-06-07");
+    const all = await call(terms.GET, { slug: "alpha", path: "terms", token: admin.token, query: "uid=all&date=2026-10-15" });
+    const row = (all.body.employees as { uid: string; birthDateFromKennitala: string | null; current: { issues: string[] } }[]).find((e) => e.uid === staff.uid)!;
+    expect(row.birthDateFromKennitala).toBe("1993-06-07");
+    expect(row.current.issues).not.toContain("missing_birth_date");
   });
 });
 

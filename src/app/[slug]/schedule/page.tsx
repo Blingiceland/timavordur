@@ -13,6 +13,7 @@ const T = {
     employee: "Starfsmaður", from: "Frá", to: "Til", note: "Athugasemd",
     close: "Lokun", confirmDel: "Eyða vakt?", confirmDelTmpl: "Eyða fastri vakt?",
     addShift: "+ Vakt", templatesTitle: "Föstar vaktir",
+    editShift: "Breyta vakt", fixedHint: "Föst vakt: breyttu henni í sniðmátinu",
     days: ["Sun", "Mán", "Þri", "Mið", "Fim", "Fös", "Lau"],
     recurring: "↻ Föst vakt", single: "• Stök vakt",
     totalCost: "Áætlaður kostnaður",
@@ -23,6 +24,7 @@ const T = {
     employee: "Employee", from: "From", to: "To", note: "Note",
     close: "Close", confirmDel: "Delete shift?", confirmDelTmpl: "Delete recurring shift?",
     addShift: "+ Shift", templatesTitle: "Recurring",
+    editShift: "Edit shift", fixedHint: "Recurring shift: edit its template",
     days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     recurring: "↻ Recurring", single: "• One-off",
     totalCost: "Estimated cost",
@@ -109,7 +111,7 @@ function shiftHours(sh: Shift) {
 }
 interface Template { id: string; uid: string; name: string; daysOfWeek: number[]; startTime: string; endTime: string; label: string; }
 interface StaffMember { uid: string; name: string; status: string; }
-interface AddModal { dayIndex: number; date: string; }
+interface AddModal { dayIndex: number; date: string; editId?: string; }
 
 export default function SchedulePage() {
   const { slug } = useParams() as { slug: string };
@@ -143,6 +145,12 @@ export default function SchedulePage() {
     setMFrom("11:00"); setMTo("18:00"); setMNote(""); setMType("single");
   };
   const closeModal = () => setModal(null);
+  // Click a one-off shift to change its employee, times or note. Recurring shifts live in their template.
+  const openEdit = (sh: Shift, dayIndex: number) => {
+    if (sh.source !== "single") return;
+    setModal({ dayIndex, date: sh.date, editId: sh.id });
+    setMUid(sh.uid); setMFrom(sh.startTime); setMTo(sh.endTime); setMNote(sh.notes || ""); setMType("single");
+  };
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
@@ -197,7 +205,9 @@ export default function SchedulePage() {
       const day = weekDays[modal.dayIndex];
       const dow = day.getUTCDay();
       let res: Response;
-      if (mType === "recurring") {
+      if (modal.editId) {
+        res = await fetch(`/api/${slug}/schedule`, { method: "PATCH", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ shiftId: modal.editId, uid: mUid, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
+      } else if (mType === "recurring") {
         res = await fetch(`/api/${slug}/shift-templates`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ uid: mUid, daysOfWeek: [dow], startTime: mFrom, endTime: normalizeTime(mTo), label: mNote }) });
       } else {
         res = await fetch(`/api/${slug}/schedule`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ uid: mUid, date: modal.date, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
@@ -327,7 +337,9 @@ export default function SchedulePage() {
                           dayShifts.map(sh => {
                             const c = col(sh.uid);
                             return (
-                              <div key={sh.id} style={{ position: "relative", padding: "5px 8px", background: c.bg, border: `1px solid ${c.border}`, borderRadius: 7, opacity: deletingId === sh.id ? 0.4 : 1 }}>
+                              <div key={sh.id} onClick={() => isManager && openEdit(sh, dayIndex)} role={isManager && sh.source === "single" ? "button" : undefined}
+                                title={isManager ? (sh.source === "single" ? t.editShift : t.fixedHint) : undefined}
+                                style={{ position: "relative", padding: "5px 8px", background: c.bg, border: `1px solid ${c.border}`, borderRadius: 7, opacity: deletingId === sh.id ? 0.4 : 1, cursor: isManager && sh.source === "single" ? "pointer" : "default" }}>
                                 <div style={{ fontSize: "0.8rem", fontWeight: 700, color: c.text, lineHeight: 1.2 }}>
                                   {sh.source === "template" && <span style={{ opacity: 0.65, marginRight: 2 }}>↻</span>}
                                   {sh.name}
@@ -337,7 +349,7 @@ export default function SchedulePage() {
                                 </div>
                                 {sh.notes && <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", fontStyle: "italic" }}>{sh.notes}</div>}
                                 {isManager && (
-                                  <button onClick={() => deleteShift(sh)}
+                                  <button onClick={e => { e.stopPropagation(); deleteShift(sh); }}
                                     style={{ position: "absolute", top: 3, right: 4, background: "transparent", border: "none", cursor: "pointer", color: c.border, opacity: 0.5, fontSize: "0.75rem", lineHeight: 1, padding: "0 2px" }}
                                     onMouseEnter={e => (e.currentTarget.style.opacity = "1")}
                                     onMouseLeave={e => (e.currentTarget.style.opacity = "0.5")}>✕</button>
@@ -380,7 +392,7 @@ export default function SchedulePage() {
         <div style={{ position: "fixed", inset: 0, zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.45)", padding: 24 }}>
           <div className="card" style={{ width: "100%", maxWidth: 380, padding: 24 }}>
             <div style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: "1rem", marginBottom: 16 }}>
-              {fmtHeader(weekDays[modal.dayIndex], lang)}
+              {modal.editId ? `${t.editShift} · ` : ""}{fmtHeader(weekDays[modal.dayIndex], lang)}
             </div>
 
             {/* Employee */}
@@ -409,15 +421,15 @@ export default function SchedulePage() {
               <input className="form-input" placeholder={lang === "is" ? "Bar, eldhús, þrið hæð..." : "Bar, kitchen, 3rd floor..."} value={mNote} onChange={e => setMNote(e.target.value)} />
             </div>
 
-            {/* Shift type */}
-            <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+            {/* Shift type (not when editing: a one-off stays a one-off) */}
+            {!modal.editId && <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
               {(["single", "recurring"] as const).map(type => (
                 <button key={type} onClick={() => setMType(type)}
                   style={{ flex: 1, padding: "9px 6px", borderRadius: 8, border: `2px solid ${mType === type ? "var(--brand)" : "var(--border)"}`, background: mType === type ? "rgba(108,99,255,0.08)" : "transparent", cursor: "pointer", fontSize: "0.78rem", color: mType === type ? "var(--brand)" : "var(--text-secondary)", fontWeight: mType === type ? 600 : 400, transition: "all 0.15s" }}>
                   {type === "single" ? t.single : t.recurring}
                 </button>
               ))}
-            </div>
+            </div>}
             {mType === "recurring" && (
               <div style={{ fontSize: "0.73rem", color: "var(--text-muted)", marginBottom: 14, background: "var(--bg-surface)", borderRadius: 6, padding: "6px 10px" }}>
                 {lang === "is" ? `Endurtekst á ${t.days[weekDays[modal.dayIndex].getUTCDay()]} hverja viku` : `Repeats every ${t.days[weekDays[modal.dayIndex].getUTCDay()]}`}

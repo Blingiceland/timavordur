@@ -4,6 +4,7 @@
 // with effectiveFrom <= date wins. History is therefore never rewritten.
 
 import type { AgreementId, Step, WageClass } from "./agreements";
+import { birthDateFromKennitala } from "../validation";
 import type { Issue } from "./issues";
 
 export type WorkingArrangement = "shift" | "casual" | "day";
@@ -90,6 +91,17 @@ export function fullMonthsBetween(from: string, to: string): number {
   let months = (ty - fy) * 12 + (tm - fm);
   if (td < fd) months -= 1;
   return Math.max(0, months);
+}
+
+/**
+ * Terms with a missing birth date filled from the employee's kennitala (the
+ * profile's `ssn`), so the age-22 rule can be applied without a separate entry.
+ * A recorded birth date always stands.
+ */
+export function withBirthDateFromKennitala(terms: EmploymentTerms[], kennitala: string | null | undefined): EmploymentTerms[] {
+  const fromKennitala = birthDateFromKennitala(kennitala);
+  if (!fromKennitala) return terms;
+  return terms.map((t) => (t.birthDate ? t : { ...t, birthDate: fromKennitala }));
 }
 
 export function ageOn(birthDate: string, date: string): number {
