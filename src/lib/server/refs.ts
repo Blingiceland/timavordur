@@ -12,3 +12,5 @@ export const correctionsCol = (c: string) => companyRef(c).collection("punchCorr
 export const termsCol = (c: string) => companyRef(c).collection("employmentTerms");
 export const periodsCol = (c: string) => companyRef(c).collection("payrollPeriods");
 export const adjustmentsCol = (c: string) => companyRef(c).collection("payrollAdjustments");
+/** Staff bar-tab entries (skriftir), settled through payroll. */
+export const skriftirCol = (c: string) => companyRef(c).collection("skriftir");

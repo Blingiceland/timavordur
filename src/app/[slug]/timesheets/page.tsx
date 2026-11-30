@@ -28,6 +28,7 @@ const T = {
     saveT: "Vista", cancelT: "Hætta við", requestSent: "Beiðni send til samþykktar annars stjórnanda", removeConfirm: "Fjarlægja þessa vakt úr tímaskýrslunni?",
     removedReason: "Fjarlægt í tímaskýrslu", editHint: "Gildir strax og fer í aðgerðaskrá", timeRequired: "Settu inn a.m.k. einn tíma",
     wd: ["sun", "mán", "þri", "mið", "fim", "fös", "lau"],
+    skriftir: "Skriftir", skriftirExcel: "Sækja skriftir í Excel",
   },
   en: {
     title: "Timesheets", back: "← Back", allStaff: "All staff", loading: "Loading...", noData: "No records in this period",
@@ -44,6 +45,7 @@ const T = {
     saveT: "Save", cancelT: "Cancel", requestSent: "Request sent for another manager's approval", removeConfirm: "Remove this shift from the timesheet?",
     removedReason: "Removed in the timesheet", editHint: "Applies at once and is written to the audit log", timeRequired: "Enter at least one time",
     wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    skriftir: "Bar tab", skriftirExcel: "Download bar tabs for Excel",
   },
 };
 
@@ -102,6 +104,7 @@ export default function TimesheetsPage() {
   const [myRole, setMyRole] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [seedMsg, setSeedMsg] = useState("");
+  const [skTotals, setSkTotals] = useState<Record<string, number>>({});
 
   useEffect(() => {
     try { const l = localStorage.getItem(`tv_lang_${slug}`); if (l === "en" || l === "is") setLang(l); } catch { /* ignore */ }
@@ -124,6 +127,12 @@ export default function TimesheetsPage() {
       const res = await fetch(`/api/${slug}/timesheets?period=${currentPeriodKey(offset)}${qs}`, { headers: { Authorization: `Bearer ${tok}` } });
       const d = await res.json();
       if (res.ok) setData(d); else { setData(null); setError(`${d.error || res.status}`); }
+      if (res.ok && isAdmin) {
+        // Bar-tab totals of the period, shown next to each employee's hours.
+        const sk = await fetch(`/api/${slug}/skriftir?period=${currentPeriodKey(offset)}&uid=all`, { headers: { Authorization: `Bearer ${tok}` } });
+        const sd = await sk.json().catch(() => ({}));
+        setSkTotals(sk.ok ? Object.fromEntries(((sd.totals ?? []) as { uid: string; amountKr: number }[]).map(x => [x.uid, x.amountKr])) : {});
+      }
     } catch { setError(lang === "is" ? "Netvilla" : "Network error"); } finally { setLoading(false); }
   }, [user, myRole, isAdmin, slug, offset, selectedUid, lang]);
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -184,6 +193,21 @@ export default function TimesheetsPage() {
     } catch { setError(lang === "is" ? "Netvilla" : "Network error"); }
   };
 
+  const downloadSkriftir = async () => {
+    if (!user) return;
+    setError("");
+    try {
+      const tok = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/skriftir/export?period=${currentPeriodKey(offset)}`, { headers: { Authorization: `Bearer ${tok}` } });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); setError(`${d.error || res.status}`); return; }
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `skriftir_${slug}.csv`;
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+    } catch { setError(lang === "is" ? "Netvilla" : "Network error"); }
+  };
+
   if (!user) return <div style={{ padding: 40, textAlign: "center" }}>{t.loading}</div>;
   const periodLabel = data
     ? `${new Date(data.period.start).toLocaleDateString(lang === "is" ? "is-IS" : "en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} – ${new Date(data.period.endDateInclusive + "T00:00:00Z").toLocaleDateString(lang === "is" ? "is-IS" : "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}`
@@ -234,6 +258,7 @@ export default function TimesheetsPage() {
               <span className="badge" style={{ color: data.periodStatus === "locked" ? "var(--accent)" : "#f0a500" }}>{t.period[data.periodStatus]}</span>
               {data.fromSnapshot && <span className="text-muted" style={{ fontSize: "0.82rem" }}>{t.snapshot}</span>}
               {data.summaries.length > 0 && <button className="btn btn--secondary btn--sm" onClick={downloadExcel}>{isAdmin && selectedUid === "all" ? t.excelAll : t.excel}</button>}
+              {isAdmin && <button className="btn btn--ghost btn--sm" onClick={downloadSkriftir}>{t.skriftirExcel}</button>}
               {isAdmin && <span style={{ marginLeft: "auto", fontWeight: 600 }}>{t.gross}: {kr(data.totalGrossCents)}{data.totalCostCents !== null && ` · ${t.cost}: ${kr(data.totalCostCents)}`}</span>}
             </div>
             {data.summaries.length === 0 && <div className="card" style={{ textAlign: "center", color: "var(--text-muted)" }}>{t.noData}</div>}
@@ -250,6 +275,7 @@ export default function TimesheetsPage() {
                       </div>
                       <div style={{ textAlign: "right" }}>
                         <div className="text-muted" style={{ fontSize: "0.8rem" }}>{t.hours}: {s.totalHours.toFixed(2)}</div>
+                        {isAdmin && skTotals[s.uid] > 0 && <div className="text-muted" style={{ fontSize: "0.8rem" }}>{t.skriftir}: {kr(Math.round(skTotals[s.uid] * 100))}</div>}
                         <div style={{ fontSize: "1.3rem", fontWeight: 700 }}>{incomplete ? "—" : kr(s.grossCents)}</div>
                       </div>
                     </div>

@@ -47,6 +47,16 @@ Slóð og kennitala eru einstök (vísar `tv_slugs`, `tv_kennitolur` í sömu f�
 
 Skilmálar, vinnslusamningur og persónuverndarupplýsingar (`/skilmalar`, `/vinnslusamningur`, `/personuvernd`) eru **drög** með útgáfunúmeri (`src/lib/legal.ts`). Lögfræðingur þarf að yfirfara þau áður en opnað er fyrir ókunnuga.
 
+## Skriftir
+
+Flipinn „Skriftir“ í gáttinni: starfsfólk skráir sjálft það sem það tekur á barnum,
+vöru og verð, á daginn sem það gerist. Vaktstjóri getur skráð á hvern sem er.
+Færslu má lagfæra eða fjarlægja samdægurs af þeim sem hún er um, og hvenær sem er
+af vaktstjóra, en ekkert er skrifað yfir: lagfæring býr til nýja færslu sem kemur í
+stað þeirrar gömlu og fjarlæging merkir hana ógilda, svo eigandi sér allar
+breytingar. Samtalan á launatímabil birtist í tímaskýrslunni og fer til bókarans í
+sérstökum CSV-útflutningi (`docs/PAYROLL_EXPORT.md`). Læst tímabil er varið.
+
 ## Hlutverk
 
 | Hlutverk     | Aðgangur |

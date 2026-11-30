@@ -22,6 +22,13 @@ Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði
 | uppruni | Uppruni og auðkenni stimplana, aðgreind með `|` |
 | reiknivel | Útgáfa launavélar |
 
+## Skriftir (CSV)
+
+Það sem starfsfólk skrifar á sig á barnum, til uppgjörs í launum. Bókarinn fær samtöluna; þetta er ekki dregið frá í launaútflutningnum.
+
+- Slóð: `GET /api/{slug}/skriftir/export?period=YYYY-MM` (aðeins admin/owner). Sama kóðun og hér að ofan.
+- Ein lína á hverja gildandi færslu, `timabil; nafn; kennitala; dagsetning; vara; verd_kr; skrad_af`, og síðan `SAMTALS`-lína á hvern starfsmann. Lagfærðar og fjarlægðar færslur eru ekki í skránni en sjást í kerfinu.
+
 ## Tímaskýrsla í Excel (CSV)
 
 Hnappurinn „Sækja í Excel“ á tímaskýrslusíðunni. Þetta er ekki launaskjal, heldur yfirlit yfir unnar vaktir.

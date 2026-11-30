@@ -13,6 +13,8 @@ import * as corrections from "@/app/api/[slug]/corrections/route";
 import * as swaps from "@/app/api/[slug]/swaps/route";
 import * as payroll from "@/app/api/[slug]/payroll/route";
 import * as exportRoute from "@/app/api/[slug]/payroll/export/route";
+import * as skriftir from "@/app/api/[slug]/skriftir/route";
+import * as skriftirExport from "@/app/api/[slug]/skriftir/export/route";
 import * as preview from "@/app/api/[slug]/payroll/preview/route";
 import * as terms from "@/app/api/[slug]/terms/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
@@ -467,6 +469,45 @@ describe("corrections replace the day's recorded shift", () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const n = await adminDb.collection("tv_companies").doc(A).collection("punchRecords").where("uid", "==", staff.uid).get();
     expect(n.size).toBe(4);
+  });
+});
+
+describe("skriftir — the staff bar tab", () => {
+  const post = (token: string, body: Record<string, unknown>) => call(skriftir.POST, { slug: "alpha", method: "POST", token, body });
+  const NOW_KEY = periodContaining(Date.now()).key;
+
+  it("own entries are recorded, corrected the same day and summed; another person's need a manager", async () => {
+    const a = await post(staff.token, { item: "Bjór", amountKr: 1200 });
+    expect(a.status).toBe(200);
+    expect((await post(staff.token, { item: "Bjór", amountKr: 1200, uid: manager.uid })).status).toBe(403);
+    expect((await post(manager.token, { item: "Pizza", amountKr: 2490, uid: staff.uid })).status).toBe(200);
+    expect((await post(staff.token, { item: "", amountKr: 100 })).status).toBe(400);
+    expect((await post(staff.token, { item: "Kók", amountKr: 0 })).status).toBe(400);
+
+    const fix = await call(skriftir.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { id: a.body.id, amountKr: 1500 } });
+    expect(fix.status).toBe(200);
+    expect((await call(skriftir.PATCH, { slug: "alpha", method: "PATCH", token: staff.token, body: { id: a.body.id, amountKr: 1 } })).status).toBe(409);
+
+    const mine = await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: staff.token });
+    expect(mine.status).toBe(200);
+    expect(mine.body.totals).toEqual([{ uid: staff.uid, name: expect.any(String), count: 2, amountCents: 399_000, amountKr: 3990 }]);
+    expect((mine.body.entries as { supersededBy: string | null }[]).filter((e) => e.supersededBy)).toHaveLength(1);
+    expect((await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: staff.token, query: "uid=all" })).status).toBe(403);
+    expect((await call(skriftir.GET, { slug: "alpha", path: "skriftir", token: manager.token, query: "uid=all" })).status).toBe(200);
+
+    const gone = await call(skriftir.DELETE, { slug: "alpha", method: "DELETE", token: owner.token, body: { id: fix.body.id } });
+    expect(gone.status).toBe(200);
+    const csv = await call(skriftirExport.GET, { slug: "alpha", path: "skriftir/export", token: admin.token, query: `period=${NOW_KEY}` });
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain(";Pizza;2490,00;");
+    expect(csv.text).toContain(";SAMTALS;2490,00;");
+    expect((await call(skriftirExport.GET, { slug: "alpha", path: "skriftir/export", token: manager.token, query: `period=${NOW_KEY}` })).status).toBe(403);
+  });
+
+  it("nothing can be added to, corrected in or removed from a locked period", async () => {
+    await adminDb.collection("tv_companies").doc(A).collection("payrollPeriods").doc(LAST).set({ status: "locked" });
+    const r = await post(staff.token, { item: "Bjór", amountKr: 1200, date: dayIn(1) });
+    expect(r.status).toBe(409); expect(r.body.error).toBe("period_locked");
   });
 });
 
