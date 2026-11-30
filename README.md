@@ -4,7 +4,8 @@ Fjöltenant **vaktaplönunar- og stimpilklukkukerfi** fyrir veitinga-/skemmtista
 Byggt á Next.js 16 (App Router) + React 19 + Firebase (Auth + Firestore).
 Reiknar laun eftir þjónustusamningi SA og Eflingar (hótel og veitingahús):
 útgáfustýrðir, staðfestir taxtar, dagsett ráðningarkjör, álag, helgi- og
-stórhátíðardagar, vikuleg yfirvinna, læst uppgjör og CSV-útflutningur. Reglur og
+stórhátíðardagar, læst uppgjör og CSV-útflutningur. Vikuleg yfirvinna (40 klst.) er
+valkvæð stilling á fyrirtæki (`weeklyOvertimeHours`) og slökkt sjálfgefið. Reglur og
 heimildir: `docs/RATE_SOURCES.md`. Útgáfuáætlun: `docs/RELEASE_PLAN.md`.
 
 Hvert fyrirtæki (t.d. `dillon`, `pablo`) hefur sína slóð `/[slug]` og einangruð

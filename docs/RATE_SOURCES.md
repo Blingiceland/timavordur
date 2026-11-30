@@ -40,7 +40,7 @@ Allar reglur sem launavélin (`src/lib/payroll/`) beitir, með heimild, gildist�
 | Helgidagar 45%: skírdagur, annar í páskum, sumardagurinn fyrsti, 1. maí, uppstigningardagur, annar í hvítasunnu, fyrsti mán. í ágúst, annar í jólum | [S] 2.3.2, 3.2.2 | `icelandic-holidays.test.ts` 2026 og 2027; dæmi 1.5 og 23.4 |
 | Stórhátíð 90%: nýársdagur, föst. langi, páskadagur, hvítasunnudagur, 17. júní, jóladagur; aðfangadagur og gamlársdagur frá 12:00 | [S] 2.3.1, 3.2.3 | dæmi 1.1, 24.12 12–16 og 24.12 06–10; „Gamlársdagur …“ |
 | Hæsta viðeigandi álag gildir (álög leggjast ekki saman) | Túlkun á [S] 3.2 | innbyggt í `classify()` |
-| Yfirvinna eftir 40 klst. á viku (vika frá mánudegi), í tímaröð | [S] 3.1.4, 3.2.4, 2.2.3 | „hours beyond 40 …“ |
+| Yfirvinna eftir 40 klst. á viku (vika frá mánudegi), í tímaröð — **valkvæð stilling á fyrirtæki (`weeklyOvertimeHours`), slökkt sjálfgefið**: skv. fyrirmælum vinnuveitanda 30.11.2026 ber enginn ráðningarsamningur hjá Dillon/Pablo vikuyfirvinnu | [S] 3.1.4, 3.2.4, 2.2.3 | „hours beyond 40 …“ (með stillingunni), „without the employer's setting …“ |
 | Yfirvinna greiðist aldrei lægra en álagið sem annars gilti | Túlkun (varfærin) | „overtime never pays less …“ |
 | Dagvinnufólk: 08–17 virka daga er dagvinna; annars yfirvinna | [S] 2.1.1, 2.2.1–2.2.2 | „day arrangement …“ |
 | Dagvinnufólk á stórhátíð fær **blocker**, enginn útreikningur | [S] 1.7.2/1.7.3 (ósamrýmanlegar leiðir) | sama próf |

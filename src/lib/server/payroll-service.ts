@@ -84,7 +84,7 @@ export async function computePeriod(company: Company, key: string, opts: { uids?
     if (s.status !== "approved" && myPunches.length === 0 && myTerms.length === 0) continue;
     const calc = calculateEmployeePeriod({
       uid: doc.id, period, terms: myTerms, businessType: company.businessType ?? "bar", now, mode: "actual",
-      punches: myPunches, adjustments: adjustments.get(doc.id),
+      punches: myPunches, adjustments: adjustments.get(doc.id), weeklyOvertimeHours: company.weeklyOvertimeHours ?? null,
     });
     if (s.status !== "approved" && calc.lines.length === 0) continue;
     results.push({ uid: doc.id, name: s.name || "", kennitala: s.ssn || "", calc });
