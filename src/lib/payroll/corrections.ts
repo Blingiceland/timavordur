@@ -72,3 +72,39 @@ export function outAfterOpenShift(punches: PunchLite[], date: string, outAt: num
   const open = shiftsOnDay(punches, date).find((s) => s.inAt !== null && s.outAt === null);
   return open && outAt <= open.inAt! ? outAt + DAY : outAt;
 }
+
+// ── Request fingerprint ───────────────────────────────────────────────────────
+// A request carries a hash of the employee's punches around its day, so that a
+// change made after it was filed sends the manager back to look again.
+
+/** A stored punch as the fingerprint sees it. */
+export interface RecordedPunch extends PunchLite {
+  /** The correction that created it, if any. */
+  correctionId?: string | null;
+  /** The correction that replaced it, if any. */
+  supersededBy?: string | null;
+}
+
+const CORR_PUNCH_ID = /^corr_(.+)_(?:in|out)$/;
+
+/** The correction a punch came from: the stored field, or the id older code gave such punches. */
+export const correctionIdOf = (p: Pick<RecordedPunch, "id" | "correctionId">): string | null =>
+  p.correctionId ?? CORR_PUNCH_ID.exec(p.id)?.[1] ?? null;
+
+/**
+ * The punches as they stood when a request was filed, given the corrections for
+ * OTHER days approved since (`sinceElsewhere`): what they added is left out and
+ * what they superseded is restored. Someone who files one request per shift
+ * would otherwise see every approval make the neighbouring requests stale. A
+ * change on the request's own day is not in that set and still counts.
+ */
+export function punchesWhenFiled(punches: RecordedPunch[], sinceElsewhere: ReadonlySet<string>): RecordedPunch[] {
+  return punches
+    .filter((p) => { const c = correctionIdOf(p); return !(c && sinceElsewhere.has(c)); })
+    .map((p) => (p.supersededBy && sinceElsewhere.has(p.supersededBy) ? { ...p, supersededBy: null } : p));
+}
+
+/** What the fingerprint hashes: one entry per punch, in the given order, superseded ones marked. */
+export function fingerprintInput(punches: RecordedPunch[]): string {
+  return punches.map((p) => `${p.id}:${p.type}:${p.at}${p.supersededBy ? ":x" : ""};`).join("");
+}

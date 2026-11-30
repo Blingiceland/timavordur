@@ -4,7 +4,7 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { atLeast, isAccessError, verifyCompanyRole } from "@/lib/auth";
 import { requestIdOf, writeAudit } from "@/lib/audit";
-import { outAfterOpenShift, planCorrection } from "@/lib/payroll/corrections";
+import { correctionIdOf, fingerprintInput, outAfterOpenShift, planCorrection, punchesWhenFiled, type RecordedPunch } from "@/lib/payroll/corrections";
 import { periodContaining } from "@/lib/payroll/punches";
 import { ROLE_LEVEL, isRole } from "@/lib/staff-policy";
 import type { Role } from "@/lib/types";
@@ -26,15 +26,36 @@ function correctionInstants(date: string, inTime: string | null, outTime: string
   return { inAt, outAt };
 }
 
-/** Hash of the employee's punches around the correction — detects changes since submission. */
-async function punchFingerprint(companyId: string, uid: string, from: number, to: number, tx?: FirebaseFirestore.Transaction) {
+/** Milliseconds of a stored time, whether it is an ISO string, a Timestamp or missing. */
+function toMs(v: unknown): number {
+  if (typeof v === "string") return Date.parse(v) || 0;
+  if (v && typeof (v as { toMillis?: unknown }).toMillis === "function") return (v as { toMillis: () => number }).toMillis();
+  return 0;
+}
+
+/**
+ * Hash of the employee's punches around the correction — detects changes since submission.
+ * At approval (`filed` given) the punches that requests for OTHER days added or superseded
+ * since this one was filed are discounted, so approving one day's request never makes the
+ * next day's stale. A change on the request's own day still sends the manager back to look.
+ */
+async function punchFingerprint(companyId: string, uid: string, from: number, to: number, tx?: FirebaseFirestore.Transaction, filed?: { atMs: number; date: string }) {
   const q = punchCol(companyId).where("uid", "==", uid)
     .where("timestamp", ">=", Timestamp.fromMillis(from)).where("timestamp", "<", Timestamp.fromMillis(to)).orderBy("timestamp", "asc");
   const snap = tx ? await tx.get(q) : await q.get();
-  const h = createHash("sha256");
+  let punches: RecordedPunch[] = snap.docs.map((d) => ({
+    id: d.id, type: d.data().type, at: d.data().timestamp.toMillis(), correctionId: d.data().correctionId ?? null, supersededBy: d.data().supersededBy ?? null,
+  }));
+  if (filed) {
+    const ids = new Set<string>();
+    for (const p of punches) for (const id of [correctionIdOf(p), p.supersededBy]) if (id) ids.add(id);
+    const refs = [...ids].map((id) => correctionsCol(companyId).doc(id));
+    const docs = refs.length === 0 ? [] : tx ? await tx.getAll(...refs) : await adminDb.getAll(...refs);
+    const sinceElsewhere = new Set(docs.filter((d) => d.exists && d.data()!.date !== filed.date && toMs(d.data()!.resolvedAt) > filed.atMs).map((d) => d.id));
+    punches = punchesWhenFiled(punches, sinceElsewhere);
+  }
   // A superseded punch changes the hash; requests filed before this marker existed keep theirs.
-  snap.docs.forEach((d) => h.update(`${d.id}:${d.data().type}:${d.data().timestamp.toMillis()}${d.data().supersededBy ? ":x" : ""};`));
-  return h.digest("hex").slice(0, 32);
+  return createHash("sha256").update(fingerprintInput(punches)).digest("hex").slice(0, 32);
 }
 
 /** Punch ids chosen to be replaced: a list, or "all" of the day's shifts when not given. */
@@ -203,7 +224,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       }
 
       // approve — every read first, then writes.
-      const fp = await punchFingerprint(company.id, c.uid, c.windowFrom, c.windowTo, tx);
+      const fp = await punchFingerprint(company.id, c.uid, c.windowFrom, c.windowTo, tx, { atMs: toMs(c.createdAt), date: c.date });
       if (fp !== c.fingerprint) throw new HttpError(409, "punches_changed_since_request");
       const res = await applyCorrection(tx, {
         companyId: company.id, uid: c.uid, name: c.name, correctionId: ref.id, date: c.date,

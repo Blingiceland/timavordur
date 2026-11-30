@@ -458,6 +458,16 @@ describe("corrections replace the day's recorded shift", () => {
     const r = await call(corrections.PATCH, { slug: "alpha", method: "PATCH", token: owner.token, body: { id: c.body.id, action: "approve" } });
     expect(r.status).toBe(409); expect(r.body.error).toBe("punches_changed_since_request");
   });
+  it("approving one day's request does not make the next day's request stale", async () => {
+    // Someone who never clocked in files a request per shift; the manager approves them one by one.
+    const fri = await edit(staff.token, { date: recent, inTime: "16:30", outTime: "03:15", reason: "x" });
+    const sat = await edit(staff.token, { date: dayAfter, inTime: "16:00", outTime: "03:25", reason: "x" });
+    expect((await call(corrections.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { id: fri.body.id, action: "approve" } })).status).toBe(200);
+    const r = await call(corrections.PATCH, { slug: "alpha", method: "PATCH", token: manager.token, body: { id: sat.body.id, action: "approve" } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const n = await adminDb.collection("tv_companies").doc(A).collection("punchRecords").where("uid", "==", staff.uid).get();
+    expect(n.size).toBe(4);
+  });
 });
 
 describe("timesheet export (Excel)", () => {
