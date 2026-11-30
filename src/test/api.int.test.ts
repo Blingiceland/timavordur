@@ -19,6 +19,7 @@ import * as preview from "@/app/api/[slug]/payroll/preview/route";
 import * as terms from "@/app/api/[slug]/terms/route";
 import * as bulkTerms from "@/app/api/[slug]/terms/bulk/route";
 import * as absences from "@/app/api/[slug]/absences/route";
+import * as entitlement from "@/app/api/[slug]/absences/entitlement/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
@@ -594,6 +595,11 @@ describe("sick leave (veikindi) paid as if worked", () => {
   it("a manager records a sick shift for staff; it is priced like work, kept apart from worked hours, and can be voided", async () => {
     await seedTerms(A, staff.uid);
     await seedPunch(A, staff.uid, "in", `${dayIn(2)}T18:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T01:00:00Z`);
+    // A year of weekly shifts before the period, so this two-year employee's veikindaréttur is not used up by one sick day.
+    const ref = Date.parse(`${dayIn(4)}T12:00:00Z`);
+    await Promise.all(Array.from({ length: 48 }, (_, i) => ref - (i + 3) * 7 * 86_400_000).flatMap((at) => [
+      seedPunch(A, staff.uid, "in", new Date(at).toISOString()), seedPunch(A, staff.uid, "out", new Date(at + 6 * 3_600_000).toISOString()),
+    ]));
     const res = await post(manager.token, { uid: staff.uid, date: dayIn(4), startTime: "18:00", endTime: "01:00", note: "Veik" });
     expect(res.status).toBe(200);
     expect(res.body.hours).toBe(7);
@@ -642,6 +648,50 @@ describe("sick leave (veikindi) paid as if worked", () => {
     expect((await post(owner.token, { ...body, startTime: "25:00" })).body.error).toBe("invalid_time");
     expect((await post(owner.token, { ...body, date: "2099-01-01" })).body.error).toBe("future_date");
     expect((await post(owner.token, { ...body, uid: "nobody" })).status).toBe(404);
+  });
+
+  it("veikindaréttur: the sick days paid in the last 12 months count against the accrued days; past them the manager must say yes", async () => {
+    // Hired 44 days before the day, a six-hour shift every other day since: one full month → 2 days × (shifts a week ÷ 5).
+    const day = dayIn(4);
+    const t0 = Date.parse(`${day}T00:00:00Z`) - 44 * 86_400_000;
+    const start = new Date(t0).toISOString().slice(0, 10);
+    await seedTerms(A, staff.uid, { employerStartDate: start, effectiveFrom: start });
+    await Promise.all(Array.from({ length: 22 }, (_, i) => t0 + i * 2 * 86_400_000 + 12 * 3_600_000).flatMap((at) => [
+      seedPunch(A, staff.uid, "in", new Date(at).toISOString()), seedPunch(A, staff.uid, "out", new Date(at + 6 * 3_600_000).toISOString()),
+    ]));
+
+    type Ent = { ok: boolean; tier?: string; companyMonths?: number; avgDaysPerWeek?: number; entitledDays?: number; usedDays: number; remainingDays?: number; exhausted?: boolean; reason?: string };
+    const ent = (token: string, uid: string, date: string) => call(entitlement.GET, { slug: "alpha", path: "absences/entitlement", token, query: `uid=${uid}&date=${date}` });
+    const before = await ent(manager.token, staff.uid, day);
+    expect(before.status).toBe(200);
+    expect(before.body.entitlement as Ent).toMatchObject({ ok: true, tier: "first_year", companyMonths: 1, avgDaysPerWeek: 3.42, entitledDays: 1.37, usedDays: 0, exhausted: false });
+
+    // The first sick day is within the right; the answer carries the state after it.
+    const first = await post(manager.token, { uid: staff.uid, date: day, startTime: "12:00", endTime: "18:00" });
+    expect(first.status).toBe(200);
+    expect(first.body.beyondEntitlement).toBe(false);
+    expect(first.body.entitlement as Ent).toMatchObject({ usedDays: 1, exhausted: true });
+
+    // A second day: less than a whole day left → refused until the manager confirms, and the record says so.
+    const next = dayIn(5);
+    const refused = await post(manager.token, { uid: staff.uid, date: next, startTime: "12:00", endTime: "18:00" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("entitlement_exhausted");
+    expect(refused.body.entitlement as Ent).toMatchObject({ entitledDays: 1.4, usedDays: 1, remainingDays: 0.4, exhausted: true });
+    const forced = await post(manager.token, { uid: staff.uid, date: next, startTime: "12:00", endTime: "18:00", overEntitlement: true });
+    expect(forced.status).toBe(200);
+    expect(forced.body.beyondEntitlement).toBe(true);
+    const doc = await adminDb.collection("tv_companies").doc(A).collection("absences").doc(String(forced.body.id)).get();
+    expect(doc.data()!.beyondEntitlement).toBe(true);
+    // Another shift on a day already paid is not a new day.
+    expect((await post(manager.token, { uid: staff.uid, date: next, startTime: "19:00", endTime: "21:00" })).status).toBe(200);
+
+    // Staff see their own and nobody else's; without terms the right is unknown but the days are still counted.
+    const mine = await ent(staff.token, staff.uid, next);
+    expect(mine.body.entitlement as Ent).toMatchObject({ ok: true, usedDays: 2, exhausted: true });
+    expect((await ent(staff.token, manager.uid, next)).status).toBe(403);
+    expect((await ent(owner.token, manager.uid, next)).body.entitlement as Ent).toMatchObject({ ok: false, reason: "missing_employer_start_date", usedDays: 0 });
+    expect((await ent(owner.token, staff.uid, "2026-13-01")).status).toBe(400);
   });
 });
 

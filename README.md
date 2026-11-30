@@ -66,7 +66,21 @@ Veikindi eru skráð í tímaskýrslunni („+ Skrá veikindi“ á starfsmanni)
 hvíldarathugun). Vaktstjóri skráir fyrir þá sem eru undir honum, eigandi fyrir hvern sem er; ekki
 má skrá ofan á unna vakt eða önnur veikindi, og læst uppgjör breytist ekki. Niðurfelling merkir
 færsluna ógilda en eyðir henni ekki. Allt fer í aðgerðaskrá (`absence.create`, `absence.void`).
-Veikindaréttur (dagafjöldi) er ekki talinn enn.
+
+**Veikindaréttur** (gr. 8.1 kjarasamnings SA og Eflingar) er talinn í dögum í
+`src/lib/payroll/sick-entitlement.ts`: fyrsta starfsár 2 dagar fyrir hvern unninn mánuð, eftir 1 ár
+1 mánuður á staðgengilslaunum, eftir 2 ár + 1 mánuður á dagvinnulaunum, eftir 3 ár + 2 mánuðir,
+eftir 5 ár 2 + 2 mánuðir. Rétturinn er heildarréttur á hverjum 12 mánuðum: greiddir veikindadagar
+síðustu 12 mánuði dragast frá. Mánuður = 21,67 dagar, skalað með vinnudögum á viku ÷ 5 skv.
+leiðbeiningum SA („Útreikningur veikindaréttar“); vinnumynstrið er lesið úr unnum vöktum í
+glugganum. Upphafsdagur ráðningar kemur úr ráðningarkjörum — vanti hann er rétturinn óþekktur en
+nýttir dagar samt taldir. `GET /api/[slug]/absences/entitlement?uid&date` sýnir stöðuna (eigin:
+allir, annarra: vaktstjóri+); tímaskýrslan birtir hana á starfsmanni og í veikindaskráningunni.
+Skráning umfram réttinn svarar `409 entitlement_exhausted` þar til stjórnandi staðfestir
+(`overEntitlement: true`); færslan fær þá `beyondEntitlement`. Launavélin greiðir öll veikindi
+eins og unna vakt (staðgengilslaun) — dagvinnulaunahlutinn eftir 2 ár er sýndur en ekki
+verðlagður sérstaklega. Ekki tekið á: launalausum tímabilum í glugganum, rétti sem flyst frá fyrri
+atvinnurekanda eftir 5 ár (gr. 8.1.6), veikindum barna.
 
 ## Hlutverk
 

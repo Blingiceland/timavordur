@@ -10,6 +10,7 @@ import type { PayLine } from "@/lib/payroll/calculate";
 import type { EmployerCost } from "@/lib/payroll/cost";
 import { shiftsFromLines } from "@/lib/payroll/timesheet-csv";
 import { addSummary, emptySummary, summarizeByDay, summarizeLines, type HoursSummary } from "@/lib/payroll/hours-summary";
+import type { SickEntitlementResult } from "@/lib/payroll/sick-entitlement";
 
 type Lang = "is" | "en";
 
@@ -32,6 +33,10 @@ const T = {
     skriftir: "Skriftir", skriftirExcel: "Sækja skriftir í Excel",
     sick: "Veikindi", addSick: "+ Skrá veikindi", note: "Athugasemd", sickHint: "Vaktin sem átti að vinna; greidd eins og unnin með sama álagi. Fer í aðgerðaskrá.",
     removeSickConfirm: "Fella niður þessa veikindaskráningu?", sickSaved: "Veikindi skráð",
+    entitlement: "Veikindaréttur", entUnknown: "Veikindaréttur óþekktur — upphafsdag ráðningar vantar í ráðningarkjör", entNone: "Enginn veikindaréttur áunninn enn (fyrsti mánuður)",
+    entExhausted: "Veikindaréttur fullnýttur", entUsed: "nýttir síðustu 12 mánuði", entLeft: "eftir", entDays: "dögum", entDaysOf: "af", entPerWeek: "vinnudagar á viku að meðaltali",
+    entDayPay: "næsti dagur er á dagvinnulaunum skv. samningi (greiddur hér eins og unnin vakt)", entConfirm: "Skrá samt og greiða eins og unna vakt?",
+    entBasis: "Gr. 8.1 kjarasamnings SA og Eflingar. 1 mánuður = 21,67 dagar × vinnudagar á viku ÷ 5 (aðferð SA).",
     employee: "Starfsmaður", totalHours: "Samtals klst", overtime: "Yfirvinna", allCompany: "Allir samtals", summaryExcel: "Sækja samantekt í Excel", details: "Nánar um hvern starfsmann",
   },
   en: {
@@ -52,6 +57,10 @@ const T = {
     skriftir: "Bar tab", skriftirExcel: "Download bar tabs for Excel",
     sick: "Sick leave", addSick: "+ Record sick leave", note: "Note", sickHint: "The shift that was to be worked; paid as if worked, same premiums. Written to the audit log.",
     removeSickConfirm: "Cancel this sick-leave record?", sickSaved: "Sick leave recorded",
+    entitlement: "Sick-leave entitlement", entUnknown: "Entitlement unknown — employment start date missing in the terms", entNone: "No sick leave accrued yet (first month)",
+    entExhausted: "Sick-leave entitlement used up", entUsed: "used in the last 12 months", entLeft: "left", entDays: "days", entDaysOf: "of", entPerWeek: "work days a week on average",
+    entDayPay: "the next day is on day pay per the agreement (paid here as if worked)", entConfirm: "Record anyway and pay as if worked?",
+    entBasis: "Art. 8.1 of the SA–Efling agreement. 1 month = 21.67 days × work days a week ÷ 5 (SA's method).",
     employee: "Employee", totalHours: "Total hours", overtime: "Overtime", allCompany: "Everyone", summaryExcel: "Download summary for Excel", details: "Details per employee",
   },
 };
@@ -75,6 +84,7 @@ interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string
 const ABSENCE_ERRORS: Record<string, [string, string]> = {
   overlaps_shift: ["Starfsmaðurinn er með skráða vakt á þessum tíma", "The employee has a recorded shift at that time"],
   absence_overlaps: ["Veikindi eru þegar skráð á þessum tíma", "Sick leave is already recorded at that time"],
+  entitlement_exhausted: ["Veikindaréttur er fullnýttur", "The sick-leave entitlement is used up"],
   too_long: ["Vakt getur ekki verið lengri en 16 klst", "A shift cannot exceed 16 hours"],
   future_date: ["Dagsetningin er of langt fram í tímann", "The date is too far ahead"],
   invalid_time: ["Settu inn upphaf og lok vaktar", "Enter the start and end of the shift"],
@@ -162,6 +172,43 @@ export default function TimesheetsPage() {
   const [editBusy, setEditBusy] = useState(false);
   const [editMsg, setEditMsg] = useState<{ uid: string; text: string; ok: boolean } | null>(null);
 
+  // Veikindaréttur per employee and day: fetched when a card opens (as of the period's
+  // end, or today) and for the day a sick shift is being recorded on.
+  const [ent, setEnt] = useState<Record<string, SickEntitlementResult | "loading" | null>>({});
+  const loadEntitlement = useCallback(async (uid: string, date: string) => {
+    if (!user) return;
+    const k = `${uid}|${date}`;
+    setEnt(m => ({ ...m, [k]: "loading" }));
+    try {
+      const tok = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/absences/entitlement?uid=${encodeURIComponent(uid)}&date=${date}`, { headers: { Authorization: `Bearer ${tok}` } });
+      const d = await res.json().catch(() => ({}));
+      setEnt(m => ({ ...m, [k]: res.ok ? (d.entitlement as SickEntitlementResult) : null }));
+    } catch { setEnt(m => ({ ...m, [k]: null })); }
+  }, [user, slug]);
+  const today = new Date().toISOString().slice(0, 10);
+  const asOf = data ? (data.period.endDateInclusive < today ? data.period.endDateInclusive : today) : null;
+  useEffect(() => {
+    if (!user || !asOf) return;
+    for (const [uid, isOpen] of Object.entries(openEmp)) {
+      if (isOpen && (isAdmin || uid === user.uid) && ent[`${uid}|${asOf}`] === undefined) loadEntitlement(uid, asOf);
+    }
+  }, [openEmp, asOf, user, isAdmin, ent, loadEntitlement]);
+  useEffect(() => {
+    if (edit?.mode === "sick" && /^\d{4}-\d{2}-\d{2}$/.test(edit.date) && ent[`${edit.uid}|${edit.date}`] === undefined) loadEntitlement(edit.uid, edit.date);
+  }, [edit, ent, loadEntitlement]);
+  const fmtDays = (n: number) => { const s = String(Math.round(n * 10) / 10); return lang === "is" ? s.replace(".", ",") : s; };
+  const entLine = (e: SickEntitlementResult | "loading" | null | undefined) => {
+    if (e === undefined || e === "loading") return <span className="text-muted">…</span>;
+    if (e === null) return <span className="text-muted">—</span>;
+    if (!e.ok) return <span className="text-muted">{t.entUnknown} · {e.usedDays} {t.entDays} {t.entUsed}</span>;
+    const parts = [`${fmtDays(e.usedDays)} ${t.entDaysOf} ${fmtDays(e.entitledDays)} ${t.entDays} ${t.entUsed}`, `${fmtDays(e.remainingDays)} ${t.entLeft}`, e.tierLabel[lang]];
+    if (e.avgDaysPerWeek !== null) parts.push(`${fmtDays(e.avgDaysPerWeek)} ${t.entPerWeek}`);
+    if (e.nextDayBasis === "day") parts.push(t.entDayPay);
+    if (e.exhausted) return <span style={{ color: "var(--danger)" }}>{e.entitledDays === 0 ? t.entNone : t.entExhausted}: {parts.join(" · ")}</span>;
+    return <span style={e.nextDayBasis === "day" ? { color: "#f0a500" } : undefined}>{parts.join(" · ")}</span>;
+  };
+
   const sendCorrection = async (uid: string, body: Record<string, unknown>) => {
     if (!user) return false;
     setEditBusy(true); setEditMsg(null);
@@ -177,26 +224,39 @@ export default function TimesheetsPage() {
     finally { setEditBusy(false); }
   };
   // Sick leave: the shift that was to be worked, paid as if worked (absences API).
-  const callAbsences = async (uid: string, init: RequestInit & { query?: string }) => {
-    if (!user) return false;
+  // `quiet` names errors the caller handles itself (no message shown).
+  const callAbsences = async (uid: string, init: RequestInit & { query?: string }, quiet: string[] = []): Promise<{ ok: boolean; error?: string; body: Record<string, unknown> }> => {
+    if (!user) return { ok: false, body: {} };
     setEditBusy(true); setEditMsg(null);
     try {
       const tok = await user.getIdToken();
       const res = await fetch(`/api/${slug}/absences${init.query ?? ""}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` } });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) { setEditMsg({ uid, ok: false, text: ABSENCE_ERRORS[d.error]?.[lang === "is" ? 0 : 1] ?? `${d.error || res.status}` }); return false; }
+      if (!res.ok) {
+        if (!quiet.includes(d.error)) setEditMsg({ uid, ok: false, text: ABSENCE_ERRORS[d.error]?.[lang === "is" ? 0 : 1] ?? `${d.error || res.status}` });
+        return { ok: false, error: d.error, body: d };
+      }
       setEditMsg(init.method === "POST" ? { uid, ok: true, text: t.sickSaved } : null);
+      setEnt(m => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${uid}|`)))); // the right changed
       await fetchData();
-      return true;
-    } catch { setEditMsg({ uid, ok: false, text: lang === "is" ? "Netvilla" : "Network error" }); return false; }
+      return { ok: true, body: d };
+    } catch { setEditMsg({ uid, ok: false, text: lang === "is" ? "Netvilla" : "Network error" }); return { ok: false, body: {} }; }
     finally { setEditBusy(false); }
   };
   const submitEdit = async () => {
     if (!edit) return;
     if (edit.mode === "sick") {
       if (!edit.inTime || !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: ABSENCE_ERRORS.invalid_time[lang === "is" ? 0 : 1] }); return; }
-      const ok = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify({ uid: edit.uid, date: edit.date, startTime: edit.inTime, endTime: edit.outTime, note: edit.reason }) });
-      if (ok) setEdit(null);
+      const body = { uid: edit.uid, date: edit.date, startTime: edit.inTime, endTime: edit.outTime, note: edit.reason };
+      let r = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify(body) }, ["entitlement_exhausted"]);
+      if (!r.ok && r.error === "entitlement_exhausted") {
+        // Past the employee's veikindaréttur: the manager decides, and the record says so.
+        const e = r.body.entitlement as SickEntitlementResult | undefined;
+        const state = e?.ok ? ` (${fmtDays(e.usedDays)} ${t.entDaysOf} ${fmtDays(e.entitledDays)} ${t.entDays} ${t.entUsed})` : "";
+        if (!window.confirm(`${t.entExhausted}${state}. ${t.entConfirm}`)) return;
+        r = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify({ ...body, overEntitlement: true }) });
+      }
+      if (r.ok) setEdit(null);
       return;
     }
     if (!edit.inTime && !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: t.timeRequired }); return; }
@@ -342,6 +402,12 @@ export default function TimesheetsPage() {
                       <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
                       <span className="text-muted" style={{ fontSize: "0.78rem" }}>{edit.mode === "sick" ? t.sickHint : t.editHint}</span>
                     </div>
+                    {edit.mode === "sick" && (
+                      <div style={{ marginTop: 8, fontSize: "0.8rem" }}>
+                        <strong>{t.entitlement}:</strong> {entLine(ent[`${edit.uid}|${edit.date}`])}
+                        <div className="text-muted" style={{ fontSize: "0.72rem", marginTop: 2 }}>{t.entBasis}</div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               );
@@ -377,6 +443,9 @@ export default function TimesheetsPage() {
                               {isAdmin && <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={e => { e.stopPropagation(); startAdd(s.uid, "sick"); }}>{t.addSick}</button>}
                             </td>
                           </tr>
+                          {openEmp[s.uid] && asOf && (isAdmin || s.uid === user.uid) && (
+                            <tr><td colSpan={span} style={{ paddingLeft: 28, fontSize: "0.8rem" }}><strong>{t.entitlement}:</strong> {entLine(ent[`${s.uid}|${asOf}`])}</td></tr>
+                          )}
                           {openEmp[s.uid] && edit?.uid === s.uid && (edit.mode === "add" || edit.mode === "sick") && editor}
                           {openEmp[s.uid] && days.map(d => {
                             const key = `${s.uid}|${d.date}`;
