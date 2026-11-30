@@ -41,7 +41,7 @@ Heimili vörunnar er `timavordur.bling.is`. Þar er forsíða með „Byrja frí
    - Wi-Fi-takmörkun, með einum smelli: „Nota netið sem ég er á núna og vista“;
    - QR-kóði og hlekkur fyrir starfsfólk, með prentanlegu veggspjaldi;
    - samþykkja starfsfólk (PIN fer í pósti);
-   - skrá kjör;
+   - skrá kjör — eða stofna lágmarkskjör fyrir alla sem vantar þau í einu lagi á kjarasíðunni (launaflokkur valinn fyrir hópinn, aldur úr kennitölu, starfsaldur frá fyrstu stimplun);
    - fyrsta vaktaplanið.
 
 Slóð og kennitala eru einstök (vísar `tv_slugs`, `tv_kennitolur` í sömu færslu). Hver notandi getur stofnað 3 fyrirtæki á sólarhring og hver IP-tala 10. Superadmin getur **lokað** fyrirtæki (`status: suspended`); þá er öllum innskráningum hafnað en gögnin haldast. Opnun er jafn einföld.

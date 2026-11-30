@@ -17,6 +17,7 @@ import * as skriftir from "@/app/api/[slug]/skriftir/route";
 import * as skriftirExport from "@/app/api/[slug]/skriftir/export/route";
 import * as preview from "@/app/api/[slug]/payroll/preview/route";
 import * as terms from "@/app/api/[slug]/terms/route";
+import * as bulkTerms from "@/app/api/[slug]/terms/bulk/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
@@ -536,6 +537,53 @@ describe("birth date from kennitala", () => {
     const row = (all.body.employees as { uid: string; birthDateFromKennitala: string | null; current: { issues: string[] } }[]).find((e) => e.uid === staff.uid)!;
     expect(row.birthDateFromKennitala).toBe("1993-06-07");
     expect(row.current.issues).not.toContain("missing_birth_date");
+  });
+});
+
+describe("minimum terms for a group", () => {
+  it("lists approved staff without terms, records minimum terms for the chosen ones and skips anyone who has terms", async () => {
+    await adminDb.collection("tv_companies").doc(A).collection("staff").doc(staff.uid).update({ ssn: "0706934619" });
+    await seedPunch(A, staff.uid, "in", `${dayIn(2)}T18:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T01:00:00Z`);
+    await seedTerms(A, admin.uid);
+
+    const list = await call(bulkTerms.GET, { slug: "alpha", path: "terms/bulk", token: owner.token });
+    expect(list.status).toBe(200);
+    const cands = list.body.candidates as { uid: string; firstPunchDate: string | null; birthDate: string | null; hasKennitala: boolean }[];
+    expect(cands.map((c) => c.uid).sort()).toEqual([owner.uid, manager.uid, staff.uid].sort());
+    expect(cands.find((c) => c.uid === staff.uid)).toMatchObject({ firstPunchDate: dayIn(2), birthDate: "1993-06-07", hasKennitala: true });
+    expect(cands.find((c) => c.uid === manager.uid)).toMatchObject({ firstPunchDate: null, birthDate: null, hasKennitala: false });
+
+    const res = await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: {
+      wageClass: 6, workingArrangement: "shift", rows: [{ uid: staff.uid }, { uid: manager.uid, wageClass: 7, employerStartDate: "2024-01-01" }, { uid: admin.uid }],
+    } });
+    expect(res.status).toBe(200);
+    const created = res.body.created as { uid: string; effectiveFrom: string; employerStartDate: string; wageClass: number; birthDate: string | null }[];
+    expect(created.map((c) => c.uid).sort()).toEqual([manager.uid, staff.uid].sort());
+    expect(created.find((c) => c.uid === staff.uid)).toMatchObject({ effectiveFrom: dayIn(2), employerStartDate: dayIn(2), wageClass: 6, birthDate: "1993-06-07" });
+    expect(created.find((c) => c.uid === manager.uid)).toMatchObject({ effectiveFrom: "2024-01-01", employerStartDate: "2024-01-01", wageClass: 7, birthDate: null });
+    expect(res.body.skipped).toEqual([{ uid: admin.uid, reason: "has_terms" }]);
+
+    // The engine now prices both: the age-22 rule lifts the 1993-born new hire to the 1-year step.
+    const all = await call(terms.GET, { slug: "alpha", path: "terms", token: owner.token, query: `uid=all&date=${dayIn(3)}` });
+    const rows = all.body.employees as { uid: string; current: { ok: boolean; wageClass?: number; step?: string; issues: string[] } }[];
+    expect(rows.find((r) => r.uid === staff.uid)!.current).toMatchObject({ ok: true, wageClass: 6, step: "y1" });
+    expect(rows.find((r) => r.uid === manager.uid)!.current).toMatchObject({ ok: true, wageClass: 7 });
+    expect(rows.find((r) => r.uid === staff.uid)!.current.issues).not.toContain("missing_birth_date");
+
+    // Starting terms only: a second run creates nothing for them.
+    const again = await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 7, workingArrangement: "day", rows: [{ uid: staff.uid }] } });
+    expect(again.body).toEqual({ created: [], skipped: [{ uid: staff.uid, reason: "has_terms" }] });
+    const audit = await adminDb.collection("tv_companies").doc(A).collection("auditLog").where("action", "==", "terms.create").get();
+    expect(audit.size).toBe(2);
+    expect(audit.docs.every((d) => d.data().versions.bulk === true)).toBe(true);
+  });
+
+  it("managers may neither list nor create; the body is validated", async () => {
+    expect((await call(bulkTerms.GET, { slug: "alpha", path: "terms/bulk", token: manager.token })).status).toBe(403);
+    expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: manager.token, body: { wageClass: 6, workingArrangement: "shift", rows: [{ uid: staff.uid }] } })).status).toBe(403);
+    expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 5, workingArrangement: "shift", rows: [{ uid: staff.uid }] } })).status).toBe(400);
+    expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 6, workingArrangement: "shift", rows: [] } })).status).toBe(400);
+    expect((await call(bulkTerms.POST, { slug: "alpha", method: "POST", token: owner.token, body: { wageClass: 6, workingArrangement: "shift", rows: [{ uid: staff.uid, employerStartDate: "2026-13-01" }] } })).status).toBe(400);
   });
 });
 
