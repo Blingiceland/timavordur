@@ -4,6 +4,7 @@
 // comma, formula-escaped text). Shifts are rebuilt from the pay lines, so the
 // hours always equal the payroll calculation (clipped at the period edges).
 
+import { ABSENCE_LABEL, type AbsenceKind } from "./absences";
 import { csvNumber, csvText } from "./csv";
 import type { EmployeeResult } from "../server/payroll-service";
 
@@ -19,16 +20,19 @@ export interface TimesheetShift {
   open: boolean;
   /** The punches the shift is built from — what a correction of exactly this shift replaces. */
   punchIds: string[];
+  /** Sick leave paid as if worked, not a worked shift; sourceId is then "absence:<id>". */
+  absence?: AbsenceKind | null;
+  sourceId: string;
 }
 
-/** Worked shifts of one employee, in time order (salary/adjustment lines are skipped). */
+/** Worked shifts (and sick shifts) of one employee, in time order (salary/adjustment lines are skipped). */
 export function shiftsFromLines(lines: EmployeeResult["calc"]["lines"]): TimesheetShift[] {
   const byShift = new Map<string, TimesheetShift>();
   for (const l of lines) {
     if (l.durationMs <= 0) continue;
     const s = byShift.get(l.sourceId);
     if (!s) {
-      byShift.set(l.sourceId, { date: l.date, start: l.start, end: l.end, durationMs: l.durationMs, open: l.estimate, punchIds: [...l.punchIds] });
+      byShift.set(l.sourceId, { date: l.date, start: l.start, end: l.end, durationMs: l.durationMs, open: l.estimate, punchIds: [...l.punchIds], absence: l.absence ?? null, sourceId: l.sourceId });
     } else {
       if (l.start < s.start) { s.start = l.start; s.date = l.date; }
       if (l.end > s.end) s.end = l.end;
@@ -52,7 +56,7 @@ export function buildTimesheetCsv(employees: EmployeeResult[]): string {
       rows.push([
         csvText(e.name), csvText(e.kennitala), csvText(s.date), csvText(weekday(s.date)),
         csvText(hhmm(s.start)), csvText(hhmm(s.end)), csvNumber(s.durationMs / 3_600_000, 2),
-        csvText(s.open ? "Vakt í gangi (áætlun)" : ""),
+        csvText(s.absence ? ABSENCE_LABEL[s.absence].is : s.open ? "Vakt í gangi (áætlun)" : ""),
       ].join(";"));
     }
     const total = shifts.reduce((sum, s) => sum + s.durationMs, 0);

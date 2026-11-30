@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
     const summaries = view.employees.map((e) => ({
       uid: e.uid, name: e.name,
       status: e.calc.status, mode: e.calc.mode, engineVersion: e.calc.engineVersion,
-      totalHours: e.calc.totals.hours, grossCents: e.calc.totals.grossCents, byLabel: e.calc.totals.byLabel,
+      totalHours: e.calc.totals.hours, absenceHours: e.calc.totals.absenceHours ?? 0, grossCents: e.calc.totals.grossCents, byLabel: e.calc.totals.byLabel,
       lines: e.calc.lines, issues: e.calc.issues, rateVersions: e.calc.rateVersions,
       cost: canSeeOthers ? e.calc.cost : null,
     }));

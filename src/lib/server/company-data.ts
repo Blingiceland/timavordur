@@ -10,7 +10,7 @@ import { companyRef } from "./refs";
 /** Every per-company collection with business data. Idempotency/punch-state helpers are derived and left out. */
 export const EXPORT_COLLECTIONS = [
   "staff", "punchRecords", "shifts", "shiftTemplates", "swapRequests", "punchCorrections",
-  "employmentTerms", "payrollPeriods", "payrollAdjustments", "skriftir", "auditLog",
+  "employmentTerms", "payrollPeriods", "payrollAdjustments", "skriftir", "absences", "auditLog",
 ] as const;
 
 const SECRET_FIELDS = new Set(["passwordHash", "passwordSalt"]);

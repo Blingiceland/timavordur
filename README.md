@@ -58,6 +58,16 @@ stað þeirrar gömlu og fjarlæging merkir hana ógilda, svo eigandi sér allar
 breytingar. Samtalan á launatímabil birtist í tímaskýrslunni og fer til bókarans í
 sérstökum CSV-útflutningi (`docs/PAYROLL_EXPORT.md`). Læst tímabil er varið.
 
+## Veikindi
+
+Veikindi eru skráð í tímaskýrslunni („+ Skrá veikindi“ á starfsmanni): dagsetning og vaktin sem
+átti að vinna. Launavélin verðleggur hana eins og unna vakt með sama álagi, merkir línurnar
+„Veikindi · …“ og heldur klukkustundunum aðskildum frá unnum tímum (engin vikuyfirvinna, engin
+hvíldarathugun). Vaktstjóri skráir fyrir þá sem eru undir honum, eigandi fyrir hvern sem er; ekki
+má skrá ofan á unna vakt eða önnur veikindi, og læst uppgjör breytist ekki. Niðurfelling merkir
+færsluna ógilda en eyðir henni ekki. Allt fer í aðgerðaskrá (`absence.create`, `absence.void`).
+Veikindaréttur (dagafjöldi) er ekki talinn enn.
+
 ## Hlutverk
 
 | Hlutverk     | Aðgangur |

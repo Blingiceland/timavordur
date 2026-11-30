@@ -30,6 +30,8 @@ const T = {
     removedReason: "Fjarlægt í tímaskýrslu", editHint: "Gildir strax og fer í aðgerðaskrá", timeRequired: "Settu inn a.m.k. einn tíma",
     wd: ["sun", "mán", "þri", "mið", "fim", "fös", "lau"],
     skriftir: "Skriftir", skriftirExcel: "Sækja skriftir í Excel",
+    sick: "Veikindi", addSick: "+ Skrá veikindi", note: "Athugasemd", sickHint: "Vaktin sem átti að vinna; greidd eins og unnin með sama álagi. Fer í aðgerðaskrá.",
+    removeSickConfirm: "Fella niður þessa veikindaskráningu?", sickSaved: "Veikindi skráð",
     employee: "Starfsmaður", totalHours: "Samtals klst", overtime: "Yfirvinna", allCompany: "Allir samtals", summaryExcel: "Sækja samantekt í Excel", details: "Nánar um hvern starfsmann",
   },
   en: {
@@ -48,6 +50,8 @@ const T = {
     removedReason: "Removed in the timesheet", editHint: "Applies at once and is written to the audit log", timeRequired: "Enter at least one time",
     wd: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     skriftir: "Bar tab", skriftirExcel: "Download bar tabs for Excel",
+    sick: "Sick leave", addSick: "+ Record sick leave", note: "Note", sickHint: "The shift that was to be worked; paid as if worked, same premiums. Written to the audit log.",
+    removeSickConfirm: "Cancel this sick-leave record?", sickSaved: "Sick leave recorded",
     employee: "Employee", totalHours: "Total hours", overtime: "Overtime", allCompany: "Everyone", summaryExcel: "Download summary for Excel", details: "Details per employee",
   },
 };
@@ -65,8 +69,18 @@ interface Data {
 const hhmm = (iso: string) => iso.slice(11, 16);
 const kr = (c: number | null) => (c === null ? "—" : `${formatKr(c)} kr`);
 
-/** A shift being edited or added in an employee's card; edits go through the corrections API. */
-interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" }
+/** A shift being edited or added in an employee's card; edits go through the corrections API, sick leave through the absences API. */
+interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" | "sick" }
+
+const ABSENCE_ERRORS: Record<string, [string, string]> = {
+  overlaps_shift: ["Starfsmaðurinn er með skráða vakt á þessum tíma", "The employee has a recorded shift at that time"],
+  absence_overlaps: ["Veikindi eru þegar skráð á þessum tíma", "Sick leave is already recorded at that time"],
+  too_long: ["Vakt getur ekki verið lengri en 16 klst", "A shift cannot exceed 16 hours"],
+  future_date: ["Dagsetningin er of langt fram í tímann", "The date is too far ahead"],
+  invalid_time: ["Settu inn upphaf og lok vaktar", "Enter the start and end of the shift"],
+  period_locked: ["Uppgjör tímabilsins er læst", "The period's payroll is locked"],
+  forbidden: ["Þú hefur ekki heimild fyrir þennan starfsmann", "You may not record for this employee"],
+};
 
 const CORRECTION_ERRORS: Record<string, [string, string]> = {
   correction_overlaps: ["Vaktin skarast á við aðra stimplun sama dag", "The shift overlaps another punch that day"],
@@ -162,8 +176,29 @@ export default function TimesheetsPage() {
     } catch { setEditMsg({ uid, ok: false, text: lang === "is" ? "Netvilla" : "Network error" }); return false; }
     finally { setEditBusy(false); }
   };
+  // Sick leave: the shift that was to be worked, paid as if worked (absences API).
+  const callAbsences = async (uid: string, init: RequestInit & { query?: string }) => {
+    if (!user) return false;
+    setEditBusy(true); setEditMsg(null);
+    try {
+      const tok = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/absences${init.query ?? ""}`, { ...init, headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` } });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setEditMsg({ uid, ok: false, text: ABSENCE_ERRORS[d.error]?.[lang === "is" ? 0 : 1] ?? `${d.error || res.status}` }); return false; }
+      setEditMsg(init.method === "POST" ? { uid, ok: true, text: t.sickSaved } : null);
+      await fetchData();
+      return true;
+    } catch { setEditMsg({ uid, ok: false, text: lang === "is" ? "Netvilla" : "Network error" }); return false; }
+    finally { setEditBusy(false); }
+  };
   const submitEdit = async () => {
     if (!edit) return;
+    if (edit.mode === "sick") {
+      if (!edit.inTime || !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: ABSENCE_ERRORS.invalid_time[lang === "is" ? 0 : 1] }); return; }
+      const ok = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify({ uid: edit.uid, date: edit.date, startTime: edit.inTime, endTime: edit.outTime, note: edit.reason }) });
+      if (ok) setEdit(null);
+      return;
+    }
     if (!edit.inTime && !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: t.timeRequired }); return; }
     const ok = await sendCorrection(edit.uid, { date: edit.date, inTime: edit.inTime, outTime: edit.outTime, reason: edit.reason, replaces: edit.replaces });
     if (ok) setEdit(null);
@@ -171,6 +206,10 @@ export default function TimesheetsPage() {
   const removeShift = async (uid: string, date: string, punchIds: string[]) => {
     if (!window.confirm(t.removeConfirm)) return;
     await sendCorrection(uid, { date, replaces: punchIds, reason: t.removedReason });
+  };
+  const removeAbsence = async (uid: string, sourceId: string) => {
+    if (!window.confirm(t.removeSickConfirm)) return;
+    await callAbsences(uid, { method: "DELETE", query: `?id=${encodeURIComponent(sourceId.replace(/^absence:/, ""))}` });
   };
 
   const doSeed = async (del: boolean) => {
@@ -276,6 +315,7 @@ export default function TimesheetsPage() {
               const cols: [string, keyof HoursSummary][] = [["DV", "day"], ["33%", "p33"], ["45%", "p45"], ["55%", "p55"]];
               if (company.p90 > 0) cols.push(["90%", "p90"]);
               if (company.overtime > 0) cols.push([t.overtime, "overtime"]);
+              if (company.sick > 0) cols.push([t.sick, "sick"]);
               const showSk = isAdmin && Object.values(skTotals).some(v => v > 0);
               const span = cols.length + 4 + (showSk ? 1 : 0);
               const num = (n: number) => (n > 0.004 ? n.toFixed(2) : "");
@@ -294,17 +334,18 @@ export default function TimesheetsPage() {
                       <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.cols[0]}</span><input type="date" className="form-input" value={edit.date} disabled={edit.mode === "edit"} onChange={e => setEdit(f => f && { ...f, date: e.target.value })} /></label>
                       <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.inT}</span><input type="time" className="form-input" value={edit.inTime} onChange={e => setEdit(f => f && { ...f, inTime: e.target.value })} /></label>
                       <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.outT}</span><input type="time" className="form-input" value={edit.outTime} onChange={e => setEdit(f => f && { ...f, outTime: e.target.value })} /></label>
-                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.reason}</span><input className="form-input" value={edit.reason} onChange={e => setEdit(f => f && { ...f, reason: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{edit.mode === "sick" ? t.note : t.reason}</span><input className="form-input" value={edit.reason} onChange={e => setEdit(f => f && { ...f, reason: e.target.value })} /></label>
                     </div>
                     <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      {edit.mode === "sick" && <span className="badge" style={{ color: "#f0a500" }}>{t.sick}</span>}
                       <button className="btn btn--primary btn--sm" disabled={editBusy} onClick={submitEdit}>{editBusy ? "…" : t.saveT}</button>
                       <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
-                      <span className="text-muted" style={{ fontSize: "0.78rem" }}>{t.editHint}</span>
+                      <span className="text-muted" style={{ fontSize: "0.78rem" }}>{edit.mode === "sick" ? t.sickHint : t.editHint}</span>
                     </div>
                   </td>
                 </tr>
               );
-              const startAdd = (uid: string) => { setEditMsg(null); setOpenEmp(o => ({ ...o, [uid]: true })); setEdit({ uid, date: data.period.endDateInclusive, inTime: "", outTime: "", reason: "", replaces: [], mode: "add" }); };
+              const startAdd = (uid: string, mode: "add" | "sick" = "add") => { setEditMsg(null); setOpenEmp(o => ({ ...o, [uid]: true })); setEdit({ uid, date: data.period.endDateInclusive, inTime: "", outTime: "", reason: "", replaces: [], mode }); };
               return (
                 <div className="card" style={{ padding: 0, overflowX: "auto", marginBottom: 16 }}>
                   <table className="table" style={{ fontSize: "0.85rem", minWidth: 640 }}>
@@ -333,9 +374,10 @@ export default function TimesheetsPage() {
                             {showSk && <td style={{ textAlign: "right" }}>{skTotals[s.uid] > 0 ? kr(Math.round(skTotals[s.uid] * 100)) : ""}</td>}
                             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                               {isAdmin && <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={e => { e.stopPropagation(); startAdd(s.uid); }}>{t.addShift}</button>}
+                              {isAdmin && <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={e => { e.stopPropagation(); startAdd(s.uid, "sick"); }}>{t.addSick}</button>}
                             </td>
                           </tr>
-                          {openEmp[s.uid] && edit?.uid === s.uid && edit.mode === "add" && editor}
+                          {openEmp[s.uid] && edit?.uid === s.uid && (edit.mode === "add" || edit.mode === "sick") && editor}
                           {openEmp[s.uid] && days.map(d => {
                             const key = `${s.uid}|${d.date}`;
                             return (
@@ -348,13 +390,16 @@ export default function TimesheetsPage() {
                                 </tr>
                                 {openDay[key] && shiftsFromLines(d.lines).map((sh, n) => (
                                   <tr key={n} style={sh.open ? { opacity: 0.75 } : undefined}>
-                                    <td style={{ paddingLeft: 56, fontFamily: "monospace" }}>{hhmm(sh.start)}–{sh.open ? "…" : hhmm(sh.end)}</td>
+                                    <td style={{ paddingLeft: 56, fontFamily: "monospace" }}>{hhmm(sh.start)}–{sh.open ? "…" : hhmm(sh.end)}{sh.absence && <span className="badge" style={{ marginLeft: 8, color: "#f0a500", fontFamily: "inherit" }}>{t.sick}</span>}</td>
                                     <td colSpan={cols.length}></td>
                                     <td style={{ textAlign: "right" }}>{(sh.durationMs / H).toFixed(2)}</td>
                                     <td></td>
                                     {showSk && <td></td>}
                                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                                      {isAdmin && (
+                                      {isAdmin && sh.absence && (
+                                        <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => removeAbsence(s.uid, sh.sourceId)}>{t.remove}</button>
+                                      )}
+                                      {isAdmin && !sh.absence && (
                                         <>
                                           <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: sh.date, inTime: hhmm(sh.start), outTime: sh.open ? "" : hhmm(sh.end), reason: "", replaces: sh.punchIds, mode: "edit" }); }}>{t.edit}</button>
                                           <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => removeShift(s.uid, sh.date, sh.punchIds)}>{t.remove}</button>

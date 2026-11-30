@@ -2,6 +2,7 @@
 // export and snapshot uses. Pure: all data (punches or planned shifts, terms,
 // clock) is passed in, so results are reproducible and testable.
 
+import { ABSENCE_LABEL, type AbsenceInterval, type AbsenceKind } from "./absences";
 import { AGREEMENT_VERSIONS, versionForDate, versionBoundaries, type AgreementRules, type AgreementVersion } from "./agreements";
 import { employerCost, costRatesForYear, type EmployerCost } from "./cost";
 import { applyWeeklyOvertime, sliceInterval, weekStart, type BusinessType, type Slice, type SliceKind, type WorkInterval } from "./engine";
@@ -43,6 +44,8 @@ export interface PayLine {
   estimate: boolean;
   orlofEligible: boolean;
   orlofBp: number;
+  /** Sick leave paid as if worked: priced like the window it falls in, kept apart from worked hours. Absent on lines from before 2026-12. */
+  absence?: AbsenceKind | null;
 }
 
 export interface EmployeeCalculation {
@@ -54,7 +57,13 @@ export interface EmployeeCalculation {
   periodEnd: string; // exclusive
   lines: PayLine[];
   issues: Issue[];
-  totals: { durationMs: number; hours: number; grossCents: number; byLabel: Record<string, { durationMs: number; amountCents: number }> };
+  totals: {
+    /** Worked time only. */
+    durationMs: number; hours: number;
+    /** Sick leave paid as if worked; not in durationMs/hours. */
+    absenceMs: number; absenceHours: number;
+    grossCents: number; byLabel: Record<string, { durationMs: number; amountCents: number }>;
+  };
   cost: EmployerCost | null;
   status: "complete" | "estimate" | "blocked";
   rateVersions: string[];
@@ -71,6 +80,8 @@ export interface CalculationInput {
   mode: "actual" | "planned";
   punches?: PunchLite[];
   planned?: WorkInterval[];
+  /** Sick leave (and later other paid absences): the shifts the employee would have worked. */
+  absences?: AbsenceInterval[];
   versions?: AgreementVersion[];
   /** Approved post-lock adjustments booked into this period. */
   adjustments?: { id: string; amountCents: number; description: string; originalPeriodKey: string; orlofEligible: boolean }[];
@@ -150,6 +161,11 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
     intervals = (input.planned ?? []).map((p) => ({ ...p, estimate: true }));
   }
   intervals.sort((a, b) => a.start - b.start);
+  // Absences paid as if worked are sliced and priced like work but never mix with it:
+  // no weekly overtime from or on them, no rest check, their own hours total.
+  const absences: WorkInterval[] = (input.absences ?? [])
+    .map((a) => ({ sourceId: `absence:${a.id}`, start: a.start, end: a.end, punchIds: [], estimate: false, absence: a.kind }))
+    .sort((a, b) => a.start - b.start);
 
   // 2. Slice (with period edges and version changes as extra cuts), from the
   //    Monday of the week containing the period start so weekly overtime is right.
@@ -170,6 +186,11 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
   // Weekly overtime only when the employer has switched it on; otherwise every hour is paid by its window.
   const weeklyLimit = input.weeklyOvertimeHours ?? null;
   slices = (weeklyLimit ? applyWeeklyOvertime(slices, weeklyLimit) : slices).filter((s) => s.start >= period.start && s.end <= period.end);
+  for (const a of absences) {
+    if (a.end <= period.start || a.start >= period.end) continue;
+    slices.push(...sliceInterval(a, arrangementAt, input.businessType, rulesAt, extra).filter((s) => s.start >= period.start && s.end <= period.end));
+  }
+  slices.sort((a, b) => a.start - b.start);
 
   // 3. Price every slice with the rates in force on its own date.
   const rateCache = new Map<string, RateResolution>();
@@ -224,7 +245,8 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
 
     const orlof = t ? orlofBasisPoints(t, date) : { bp: 1017, issues: [] };
     issues.push(...orlof.issues);
-    const lb = label(kind, s.overtime, windowPct);
+    const win = label(kind, s.overtime, windowPct);
+    const lb = s.absence ? { is: `${ABSENCE_LABEL[s.absence].is} · ${win.is}`, en: `${ABSENCE_LABEL[s.absence].en} · ${win.en}` } : win;
     lines.push({
       date,
       start: new Date(s.start).toISOString(),
@@ -249,6 +271,7 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
       estimate: s.estimate,
       orlofEligible: payType !== "monthly" || (rateCents ?? 0) > 0,
       orlofBp: orlof.bp,
+      absence: s.absence ?? null,
     });
   }
 
@@ -339,9 +362,12 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
   const byLabel: EmployeeCalculation["totals"]["byLabel"] = {};
   let grossCents = 0;
   let durationMs = 0;
+  let absenceMs = 0;
   for (const l of merged) {
     grossCents += l.amountCents ?? 0;
-    if (l.kind !== "salary" && l.kind !== "fixed_addition" && l.kind !== "adjustment") durationMs += l.durationMs;
+    if (l.kind !== "salary" && l.kind !== "fixed_addition" && l.kind !== "adjustment") {
+      if (l.absence) absenceMs += l.durationMs; else durationMs += l.durationMs;
+    }
     const b = (byLabel[l.labelIs] ??= { durationMs: 0, amountCents: 0 });
     b.durationMs += l.durationMs;
     b.amountCents += l.amountCents ?? 0;
@@ -366,7 +392,7 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
     periodEnd: new Date(period.end).toISOString(),
     lines: merged,
     issues: finalIssues,
-    totals: { durationMs, hours: Math.round((durationMs / HOUR) * 100) / 100, grossCents, byLabel },
+    totals: { durationMs, hours: Math.round((durationMs / HOUR) * 100) / 100, absenceMs, absenceHours: Math.round((absenceMs / HOUR) * 100) / 100, grossCents, byLabel },
     cost,
     status: blocked ? "blocked" : anyEstimate ? "estimate" : "complete",
     rateVersions: [...new Set(merged.map((l) => l.versionId).filter((v): v is string => !!v))],
