@@ -144,6 +144,17 @@ stimplanirnar eru merktar `supersededBy` (aldrei eytt) og launavinnslan sleppir
   gerir ekki beiðni næsta dags úrelta. Breyting á degi beiðnarinnar sjálfrar kallar áfram
   á endurskoðun (`punches_changed_since_request`).
 
+**Setja inn hlé** (`POST /api/[slug]/corrections/split`): ólaunað hlé inni í skráðri vakt skiptir
+henni í tvennt, inn → upphaf hlés og lok hlés → út, sem tvær samþykktar beinar leiðréttingar í
+einni færslu (`applyCorrectionSteps`); hver hluti er verðlagður eftir sínum tímagluggum og hléð er
+ekki greitt. Hnappurinn „Hlé“ er á skráðri vakt í tímaskýrslunni og í Viðveru-glugga
+vikuyfirlitsins. Aðeins bein breyting má skipta vakt (vaktstjóri fyrir þá sem eru undir honum,
+eigandi fyrir hvern sem er), beiðni getur ekki lýst tveimur vöktum. Reglan er hrein í
+`planBreak` (`src/lib/payroll/corrections.ts`): hlé á næturvakt sem skrifað er „00:30“ er eftir
+miðnætti. Bil sem er að hámarki 4 klst á milli tveggja hluta telst hlé innan sama vinnudags og
+kveikir ekki á viðvöruninni „Hvíld undir 11 klst“ (`BREAK_MAX_HOURS`). Aðgerðaskrá:
+`punch.correction.split`.
+
 ## Uppsetning (þróun)
 
 1. **Umhverfisbreytur** — afritaðu `.env.example` í `.env.local` og fylltu út

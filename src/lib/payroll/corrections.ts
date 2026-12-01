@@ -64,6 +64,29 @@ export function planCorrection(p: {
   return { ok: true, shifts, replaced, supersede };
 }
 
+export type BreakError = "break_shift_open" | "break_outside_shift";
+export type BreakPlan =
+  | { ok: true; breakStartAt: number; breakEndAt: number; first: { inAt: number; outAt: number }; second: { inAt: number; outAt: number } }
+  | { ok: false; error: BreakError };
+
+/**
+ * Setja inn hlé — an unpaid break inside a recorded shift splits it in two: in →
+ * break start, break end → out, each priced on its own time windows. Break times
+ * are HH:MM on the shift's own day: a time not after the shift's start is after
+ * midnight (a night shift's break) and a break end not after its start ends the
+ * next day. The break must lie strictly inside a closed shift.
+ */
+export function planBreak(p: { shift: DayShift; date: string; breakStart: string; breakEnd: string }): BreakPlan {
+  const { shift } = p;
+  if (shift.inAt === null || shift.outAt === null || shift.inProgress) return { ok: false, error: "break_shift_open" };
+  let breakStartAt = Date.parse(`${p.date}T${p.breakStart}:00Z`);
+  if (breakStartAt <= shift.inAt) breakStartAt += DAY;
+  let breakEndAt = Date.parse(`${p.date}T${p.breakEnd}:00Z`);
+  while (breakEndAt <= breakStartAt) breakEndAt += DAY;
+  if (breakStartAt <= shift.inAt || breakEndAt >= shift.outAt) return { ok: false, error: "break_outside_shift" };
+  return { ok: true, breakStartAt, breakEndAt, first: { inAt: shift.inAt, outAt: breakStartAt }, second: { inAt: breakEndAt, outAt: shift.outAt } };
+}
+
 /**
  * An out time alone ends the day's open shift: if it is not after that shift's
  * start it is the next morning (a night shift that ended after midnight).

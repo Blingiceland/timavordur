@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { outAfterOpenShift, planCorrection } from "./corrections";
+import { outAfterOpenShift, planBreak, planCorrection } from "./corrections";
 import type { PunchLite } from "./punches";
 
 const at = (iso: string) => Date.parse(iso);
@@ -53,6 +53,32 @@ describe("planCorrection — which punches a correction supersedes", () => {
   it("no times removes the chosen shifts whole", () => {
     const punches = [p("a", "in", "2026-10-10T18:00:00Z"), p("b", "out", "2026-10-10T23:00:00Z")];
     expect(plan(punches, null, null, ["a", "b"])).toMatchObject({ ok: true, supersede: ["a", "b"] });
+  });
+});
+
+describe("planBreak — an unpaid break splits a recorded shift in two", () => {
+  const day = { punchIds: ["i", "o"], inAt: at("2026-10-10T09:00:00Z"), outAt: at("2026-10-10T17:00:00Z") };
+  const night = { punchIds: ["i", "o"], inAt: at("2026-10-10T20:00:00Z"), outAt: at("2026-10-11T03:00:00Z") };
+
+  it("cuts a day shift around the break", () => {
+    const r = planBreak({ shift: day, date: "2026-10-10", breakStart: "12:00", breakEnd: "12:30" });
+    expect(r).toEqual({ ok: true, breakStartAt: at("2026-10-10T12:00:00Z"), breakEndAt: at("2026-10-10T12:30:00Z"), first: { inAt: day.inAt, outAt: at("2026-10-10T12:00:00Z") }, second: { inAt: at("2026-10-10T12:30:00Z"), outAt: day.outAt } });
+  });
+
+  it("reads a night shift's break after midnight as the next morning, including one that crosses midnight", () => {
+    const r = planBreak({ shift: night, date: "2026-10-10", breakStart: "00:30", breakEnd: "01:00" });
+    expect(r.ok && [r.first.outAt, r.second.inAt]).toEqual([at("2026-10-11T00:30:00Z"), at("2026-10-11T01:00:00Z")]);
+    const across = planBreak({ shift: night, date: "2026-10-10", breakStart: "23:45", breakEnd: "00:15" });
+    expect(across.ok && [across.first.outAt, across.second.inAt]).toEqual([at("2026-10-10T23:45:00Z"), at("2026-10-11T00:15:00Z")]);
+  });
+
+  it("refuses a break that touches or leaves the shift, and an open shift", () => {
+    expect(planBreak({ shift: day, date: "2026-10-10", breakStart: "09:00", breakEnd: "09:30" })).toEqual({ ok: false, error: "break_outside_shift" });
+    expect(planBreak({ shift: day, date: "2026-10-10", breakStart: "16:30", breakEnd: "17:00" })).toEqual({ ok: false, error: "break_outside_shift" });
+    expect(planBreak({ shift: day, date: "2026-10-10", breakStart: "08:00", breakEnd: "08:30" })).toEqual({ ok: false, error: "break_outside_shift" });
+    expect(planBreak({ shift: night, date: "2026-10-10", breakStart: "20:00", breakEnd: "20:30" })).toEqual({ ok: false, error: "break_outside_shift" });
+    expect(planBreak({ shift: { punchIds: ["i"], inAt: day.inAt, outAt: null }, date: "2026-10-10", breakStart: "12:00", breakEnd: "12:30" })).toEqual({ ok: false, error: "break_shift_open" });
+    expect(planBreak({ shift: { ...day, outAt: null, inProgress: true }, date: "2026-10-10", breakStart: "12:00", breakEnd: "12:30" })).toEqual({ ok: false, error: "break_shift_open" });
   });
 });
 
