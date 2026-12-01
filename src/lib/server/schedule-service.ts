@@ -126,9 +126,12 @@ export function estimateShift(s: ScheduledShift, terms: EmploymentTerms[], busin
     terms, businessType, now: Date.now(), mode: "planned", intervalsOnly: true,
     planned: [{ sourceId: s.id, start, end, punchIds: [], estimate: true }],
   });
+  const unpriced = r.lines.some((l) => l.amountCents === null);
   return {
     hours: r.totals.hours,
-    grossCents: r.lines.some((l) => l.amountCents === null) ? null : r.totals.grossCents,
+    grossCents: unpriced ? null : r.totals.grossCents,
+    /** Gross + orlof + employer pension + union funds + tryggingagjald; null when unpriced. */
+    costCents: unpriced ? null : r.cost?.totalCents ?? null,
     status: r.status,
     draftRates: r.lines.some((l) => l.versionStatus === "draft"),
     issues: [...new Set(r.issues.filter((i) => i.severity === "blocker").map((i) => i.code))],
