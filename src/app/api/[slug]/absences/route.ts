@@ -5,12 +5,14 @@ import { ROLE_LEVEL, atLeast, isAccessError, verifyCompanyRole } from "@/lib/aut
 import { requestIdOf, writeAudit } from "@/lib/audit";
 import { MAX_ABSENCE_HOURS, absenceSpan, spansOverlap } from "@/lib/payroll/absences";
 import { isPeriodKey, periodContaining, periodFromKey } from "@/lib/payroll/punches";
+import { sickEntitlementOn } from "@/lib/payroll/sick-entitlement";
 import { isRole } from "@/lib/staff-policy";
 import { absenceFromDoc, loadAbsences } from "@/lib/server/absences-store";
 import { loadDayShifts } from "@/lib/server/correction-service";
 import { accessFail, fail, handle, json } from "@/lib/server/http";
 import { assertNotLocked } from "@/lib/server/payroll-service";
 import { absencesCol, staffCol } from "@/lib/server/refs";
+import { sickEntitlementFor } from "@/lib/server/sick-entitlement-service";
 import { cleanStr, isDate, isDocId, isTime, readJsonObject } from "@/lib/validation";
 import type { Role } from "@/lib/types";
 
@@ -44,7 +46,9 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   });
 }
 
-// POST /api/[slug]/absences — { uid, date, startTime, endTime, note? } (manager+ for those below them).
+// POST /api/[slug]/absences — { uid, date, startTime, endTime, note?, overEntitlement? } (manager+ for
+// those below them). A day past the employee's veikindaréttur answers 409 entitlement_exhausted
+// until the manager sends overEntitlement: true; the record then says so.
 export async function POST(req: NextRequest, { params }: Ctx) {
   const { slug } = await params;
   return handle("absences POST", { slug }, async () => {
@@ -74,10 +78,16 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const shifts = await loadDayShifts(company.id, uid, date, { from: span.start, to: span.end });
     if (shifts.some((s) => spansOverlap({ start: s.inAt ?? s.outAt!, end: s.outAt ?? s.inAt! + 1 }, span))) return fail("overlaps_shift", 409);
 
+    // gr. 8.1.7 — the sick days paid in the 12 months before count against the accrued
+    // right. A new day past it is recorded only when the manager says so explicitly.
+    const { entitlement: before, input } = await sickEntitlementFor(company.id, uid, date);
+    const beyondEntitlement = before.ok && before.exhausted && !before.usedDates.includes(date);
+    if (beyondEntitlement && body.overEntitlement !== true) return fail("entitlement_exhausted", 409, { entitlement: before });
+
     const ref = absencesCol(company.id).doc();
     const record = {
       uid, name: target.data()!.name || "", kind: "sick" as const, date, startTime, endTime,
-      startAt: Timestamp.fromMillis(span.start), endAt: Timestamp.fromMillis(span.end), note, status: "active" as const,
+      startAt: Timestamp.fromMillis(span.start), endAt: Timestamp.fromMillis(span.end), note, beyondEntitlement, status: "active" as const,
       createdBy: decoded.uid, createdAt: FieldValue.serverTimestamp(), voidedBy: null, voidedAt: null, voidReason: null,
     };
     const batch = adminDb.batch();
@@ -87,7 +97,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       before: null, after: { ...record, startAt: new Date(span.start).toISOString(), endAt: new Date(span.end).toISOString(), createdAt: null }, requestId: requestIdOf(req),
     }, batch);
     await batch.commit();
-    return json({ id: ref.id, hours: (span.end - span.start) / HOUR });
+    const entitlement = sickEntitlementOn({ ...input, sickDates: [...input.sickDates, date] });
+    return json({ id: ref.id, hours: (span.end - span.start) / HOUR, beyondEntitlement, entitlement });
   });
 }
 
