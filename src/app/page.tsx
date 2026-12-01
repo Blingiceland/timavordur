@@ -18,7 +18,7 @@ const FOR_EMPLOYERS = [
 const FOR_STAFF = [
   { icon: "⏱", title: "Klukka inn á sekúndu", desc: "Notendanafn og PIN, í eigin síma eða á sameiginlegu tæki. Appið fer á heimaskjáinn eins og hvert annað app." },
   { icon: "💰", title: "Launin í beinni", desc: "Brúttólaun tímabilsins til þessa, sundurliðuð í launaseðilslínur, og hvað vaktirnar sem eftir eru bæta við. Hver vakt í planinu sýnir áætluð laun." },
-  { icon: "🔁", title: "Vaktaskipti", desc: "Bjóddu vakt eða skiptu beint við samstarfsmann. Vaktstjóri samþykkir og planið uppfærist sjálfkrafa." },
+  { icon: "🔁", title: "Vaktaskipti og lausar vaktir", desc: "Bjóddu vakt eða skiptu beint við samstarfsmann, vaktstjóri samþykkir. Vanti fólk á vakt færðu ýtiskilaboð um lausa vakt og grípur hana með einum smelli, fyrstur kemur, fyrstur fær." },
   { icon: "🌐", title: "Íslenska og enska", desc: "Allt viðmót starfsfólks á báðum málum, valið með einum smelli." },
 ];
 

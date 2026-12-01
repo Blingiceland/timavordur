@@ -72,6 +72,24 @@ stimpilklukka var ekki notuð), lagar eða bætir við stimpluðum tímum (leið
 `GET /api/[slug]/attendance?from&to` (mest 62 dagar): tímar eingöngu, engin laun; starfsfólk sér
 sína eigin, vaktstjóri+ allra. Hreina líkanið er `src/lib/week-overview.ts`.
 
+## Lausar vaktir
+
+Vaktstjóri setur vakt í planið án starfsmanns — velur „Laus vakt (enginn skráður)“ í stað nafns,
+eða losar vakt sem einhver átti („Laus vakt“ í breytiglugganum, `PATCH /schedule { open: true }`,
+`releasedFrom` geymir hver átti hana). Allir samþykktir starfsmenn með kveikt á ýtiskilaboðum fá
+„Laus vakt 6.12. 20:00–04:00 · Bar. Fyrstur kemur, fyrstur fær.“ Vaktin birtist með brotalínu í
+vaktaplaninu og í spjaldinu „Lausar vaktir“ á klukkuflipanum með hnappnum „Grípa“.
+
+Sá fyrsti sem grípur fær vaktina: `POST /api/[slug]/schedule/claim { shiftId }` úthlutar henni í
+færslu (transaction), svo sá næsti fær `409 shift_taken`. Reglan er hrein í
+`src/lib/open-shifts.ts` (`canClaim`): vaktin þarf að vera laus og ekki byrjuð, má ekki skarast á
+við aðra vakt viðkomandi, og bilið að næstu vakt hans þarf að vera annaðhvort hlé (≤ 4 klst) eða
+full hvíld (≥ 11 klst), annars `409 short_rest` / `overlaps_own_shift`. Vaktstjórar, stjórnendur og
+eigandi fá ýtiskilaboð um hver greip. Aðgerðaskrá: `schedule.create` (með `open`), `schedule.update`,
+`schedule.claim`. Lausar vaktir eru ekki verðlagðar í launakostnaði úr planinu (engin kjör til að
+verðleggja með) og koma ekki fram í vikuyfirlitinu, aðeins í dagasýninni. Fastar vaktir geta ekki
+verið lausar.
+
 ## Veikindi
 
 Veikindi eru skráð í tímaskýrslunni („+ Skrá veikindi“ á starfsmanni) eða í vikuyfirlitinu á

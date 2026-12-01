@@ -19,6 +19,7 @@ import { CompleteProfile } from "./_portal/CompleteProfile";
 import { Reminders } from "./_portal/Reminders";
 import { MyPay } from "./_portal/MyPay";
 import { DkSettings } from "./_portal/DkSettings";
+import { OpenShifts } from "./_portal/OpenShifts";
 import { formatKr } from "@/lib/payroll/money";
 import { OnboardingCard, type OnboardingState } from "./_portal/Onboarding";
 
@@ -742,7 +743,9 @@ export default function CompanyPortal() {
 
   // ── Swaps-derived data ──
   const myUpcoming = allShifts.filter(s => s.uid === user.uid);
-  const othersShifts = allShifts.filter(s => s.uid !== user.uid);
+  const othersShifts = allShifts.filter(s => s.uid && s.uid !== user.uid);
+  // Open shifts (nobody on them yet) that the person may take.
+  const openShifts = allShifts.filter(s => !s.uid);
   const openCovers = swaps.filter(s => s.type === "cover" && s.status === "pending" && s.fromUid !== user.uid);
   const swapsToMe = swaps.filter(s => s.type === "swap" && s.status === "pending" && s.toUid === user.uid);
   const myRequests = swaps.filter(s => s.fromUid === user.uid && (s.status === "pending" || s.status === "accepted"));
@@ -924,6 +927,7 @@ export default function CompanyPortal() {
                 </div>
               </div>
             )}
+            {!mustComplete && <OpenShifts user={user} slug={slug} lang={lang === "en" ? "en" : "is"} shifts={openShifts} onClaimed={() => { fetchShifts(); fetchPortal(); }} />}
             {!mustComplete && <MyPay user={user} slug={slug} lang={lang === "en" ? "en" : "is"} refreshKey={`${portal.periodKey}-${portal.isPunchedIn}-${portal.periodHours}`} />}
             {!mustComplete && <Reminders user={user} slug={slug} lang={lang === "en" ? "en" : "is"} role={portal.role ?? "staff"} />}
             {!mustComplete && (

@@ -4,8 +4,11 @@ import { atLeast, isAccessError, staffRef, verifyCompanyRole } from "@/lib/auth"
 import { requestIdOf, writeAudit } from "@/lib/audit";
 import { accessFail, fail, handle, json } from "@/lib/server/http";
 import { shiftsCol } from "@/lib/server/refs";
+import { pushToStaff } from "@/lib/server/notify";
 import { estimateShift, loadSchedule } from "@/lib/server/schedule-service";
 import { loadTermsByUid } from "@/lib/server/terms-store";
+
+const dm = (d: string) => `${Number(d.slice(8, 10))}.${Number(d.slice(5, 7))}.`;
 import { cleanStr, isDate, isDateRange, isDocId, isTime, readJsonObject } from "@/lib/validation";
 
 type Ctx = { params: Promise<{ slug: string }> };
@@ -30,7 +33,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     const terms = await loadTermsByUid(company.id, isManager ? undefined : [decoded.uid]);
     const out = shifts.map((s) => {
       const base = { id: s.id, source: s.source, templateId: s.templateId, uid: s.uid, name: s.name, date: s.date, startTime: s.startTime, endTime: s.endTime, notes: s.notes, status: s.status };
-      if (!isManager && s.uid !== decoded.uid) return base;
+      if (!s.uid || (!isManager && s.uid !== decoded.uid)) return base; // open shifts carry no estimate: nobody's terms yet
       return { ...base, estimate: estimateShift(s, terms.get(s.uid) ?? [], company.businessType ?? "bar") };
     });
     return json({ shifts: out, myRole: role });
@@ -46,18 +49,30 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const body = await readJsonObject(req);
     if (!body) return fail("invalid_body", 400);
     const { uid, date, startTime, endTime } = body;
-    if (!isDocId(uid) || !isDate(date) || !isTime(startTime) || !isTime(endTime)) return fail("invalid_shift", 400);
+    // open: true creates a shift with nobody on it ("laus vakt") that staff may take.
+    const open = body.open === true;
+    if ((!open && !isDocId(uid)) || !isDate(date) || !isTime(startTime) || !isTime(endTime)) return fail("invalid_shift", 400);
     if (startTime === endTime) return fail("zero_length_shift", 400);
-    const target = await staffRef(access.company.id, uid).get();
-    if (!target.exists || target.data()!.status !== "approved") return fail("staff_not_found", 404);
+    let name = "";
+    if (!open) {
+      const target = await staffRef(access.company.id, uid as string).get();
+      if (!target.exists || target.data()!.status !== "approved") return fail("staff_not_found", 404);
+      name = target.data()!.name || "";
+    }
 
     const doc = {
-      uid, name: target.data()!.name || "", date, startTime, endTime, crossesMidnight: endTime <= startTime,
-      notes: cleanStr(body.notes, 200), status: "scheduled", createdBy: access.decoded.uid, createdAt: FieldValue.serverTimestamp(),
+      uid: open ? "" : (uid as string), name, date, startTime, endTime, crossesMidnight: endTime <= startTime,
+      notes: cleanStr(body.notes, 200), status: open ? "open" : "scheduled", createdBy: access.decoded.uid, createdAt: FieldValue.serverTimestamp(),
     };
     const ref = await shiftsCol(access.company.id).add(doc);
     await writeAudit({ companyId: access.company.id, actorUid: access.decoded.uid, actorRole: access.role, action: "schedule.create", targetType: "shift", targetId: ref.id, after: doc, requestId: requestIdOf(req) });
-    return json({ id: ref.id });
+    if (open) {
+      void pushToStaff(access.company, {
+        title: access.company.name, exceptUid: access.decoded.uid, tag: `open_${ref.id}`,
+        body: `Laus vakt ${dm(date)} ${startTime}–${endTime}${doc.notes ? ` · ${doc.notes}` : ""}. Fyrstur kemur, fyrstur fær.`,
+      });
+    }
+    return json({ id: ref.id, open });
   });
 }
 
@@ -94,12 +109,18 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     const before = snap.data()!;
 
     const updates: Record<string, unknown> = {};
-    if (body.uid !== undefined) {
+    const release = body.open === true;
+    if (release) {
+      // Take the person off and offer the shift to everyone ("losa vakt").
+      updates.uid = ""; updates.name = ""; updates.status = "open";
+      if (before.uid) updates.releasedFrom = before.uid;
+    } else if (body.uid !== undefined) {
       if (!isDocId(body.uid)) return fail("invalid_shift", 400);
       const target = await staffRef(access.company.id, body.uid).get();
       if (!target.exists || target.data()!.status !== "approved") return fail("staff_not_found", 404);
       updates.uid = body.uid;
       updates.name = target.data()!.name || "";
+      if (before.status === "open" || !before.uid) updates.status = "scheduled";
     }
     if (body.date !== undefined) { if (!isDate(body.date)) return fail("invalid_shift", 400); updates.date = body.date; }
     if (body.startTime !== undefined) { if (!isTime(body.startTime)) return fail("invalid_shift", 400); updates.startTime = body.startTime; }
@@ -116,6 +137,13 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       companyId: access.company.id, actorUid: access.decoded.uid, actorRole: access.role, action: "schedule.update", targetType: "shift", targetId: ref.id,
       before, after: { ...before, ...updates }, requestId: requestIdOf(req),
     });
+    if (release) {
+      const date = (updates.date ?? before.date) as string;
+      void pushToStaff(access.company, {
+        title: access.company.name, exceptUid: access.decoded.uid, tag: `open_${ref.id}`,
+        body: `Laus vakt ${dm(date)} ${startTime}–${endTime}${(updates.notes ?? before.notes) ? ` · ${updates.notes ?? before.notes}` : ""}. Fyrstur kemur, fyrstur fær.`,
+      });
+    }
     return json({ ok: true });
   });
 }

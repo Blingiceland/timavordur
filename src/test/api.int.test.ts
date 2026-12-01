@@ -27,6 +27,7 @@ import * as cronRoute from "@/app/api/cron/reminders/route";
 import * as payMe from "@/app/api/[slug]/pay/me/route";
 import * as planCost from "@/app/api/[slug]/plan-cost/route";
 import * as dkExport from "@/app/api/[slug]/payroll/export/dk/route";
+import * as claimRoute from "@/app/api/[slug]/schedule/claim/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
@@ -1385,5 +1386,70 @@ describe("dk Laun: the import file for the bookkeeper", () => {
     expect(lines.length).toBe(2); // header + Stína
     expect(lines[1].startsWith("1506902399;;Stína;")).toBe(true);
     expect(forced.headers.get("X-Dk-Rows")).toBe("1");
+  });
+});
+
+describe("lausar vaktir: open shifts that staff take, first come first served", () => {
+  const D = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  const sub = (n: number) => ({ endpoint: `https://push.example.test/open/${n}`, keys: { p256dh: "BExampleKeyExampleKeyExampleKey_12345678", auth: "authKeyExample0123" } });
+  const pushedTags = async () => (await adminDb.collection("tv_test_push").get()).docs.map((d) => `${d.data().uid}:${d.data().tag}`).sort();
+  const claim = (token: string, shiftId: string) => call(claimRoute.POST, { slug: "alpha", path: "schedule/claim", method: "POST", token, body: { shiftId } });
+  const post = (token: string, body: Record<string, unknown>) => call(schedule.POST, { slug: "alpha", path: "schedule", method: "POST", token, body });
+
+  it("a manager posts one, everyone is told, staff see it with no estimate, the first to take it gets it and the managers hear", async () => {
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } });
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: manager.token, body: { subscription: sub(2) } });
+    const other = await googleUser("other@a.is");
+    await seedStaff(A, other.uid, { role: "staff", email: "other@a.is", authType: "google", name: "Óli" });
+
+    const c = await post(manager.token, { open: true, date: D, startTime: "19:00", endTime: "03:00", notes: "Bar" });
+    expect(c.status).toBe(200);
+    expect(c.body.open).toBe(true);
+    const id = c.body.id as string;
+    expect(await pushedTags()).toEqual([`${staff.uid}:open_${id}`]); // the posting manager is not told about their own post
+    expect((await post(manager.token, { date: D, startTime: "19:00", endTime: "03:00" })).status).toBe(400); // no uid and not open
+
+    for (const tok of [staff.token, manager.token]) {
+      const g = await call(schedule.GET, { slug: "alpha", path: "schedule", token: tok, query: `from=${D}&to=${D}` });
+      const sh = (g.body.shifts as { id: string; uid: string; status: string; estimate?: unknown }[]).find((s) => s.id === id)!;
+      expect([sh.uid, sh.status, sh.estimate]).toEqual(["", "open", undefined]);
+    }
+
+    expect((await claim(other.token, id)).status).toBe(200);
+    const second = await claim(staff.token, id);
+    expect([second.status, second.body.error]).toEqual([409, "shift_taken"]);
+    const doc = (await adminDb.doc(`tv_companies/${A}/shifts/${id}`).get()).data()!;
+    expect([doc.uid, doc.name, doc.status, doc.claimedBy]).toEqual([other.uid, "Óli", "scheduled", other.uid]);
+    expect((await adminDb.collection(`tv_companies/${A}/auditLog`).where("action", "==", "schedule.claim").get()).size).toBe(1);
+    expect(await pushedTags()).toEqual([`${manager.uid}:claim_${id}`, `${staff.uid}:open_${id}`].sort());
+    expect((await claim(staff.token, `tmpl_abc_${D}`)).status).toBe(400);
+    expect((await claim(staff.token, "nope")).status).toBe(404);
+  });
+
+  it("refuses an overlap, too little rest and a shift already started; a manager can release a shift back to open", async () => {
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } });
+    const open = (await post(manager.token, { open: true, date: D, startTime: "19:00", endTime: "03:00" })).body.id as string;
+    // Own shift 09–13 the same day: 6 h to the open shift — neither a break nor rest.
+    const own = (await post(manager.token, { uid: staff.uid, date: D, startTime: "09:00", endTime: "13:00" })).body.id as string;
+    const r1 = await claim(staff.token, open);
+    expect([r1.status, r1.body.error]).toEqual([409, "short_rest"]);
+    // Move the own shift to 20–00: overlap.
+    await call(schedule.PATCH, { slug: "alpha", path: "schedule", method: "PATCH", token: manager.token, body: { shiftId: own, startTime: "20:00", endTime: "00:00" } });
+    const r2 = await claim(staff.token, open);
+    expect([r2.status, r2.body.error]).toEqual([409, "overlaps_own_shift"]);
+    // Started: an open shift dated yesterday.
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const old = (await post(manager.token, { open: true, date: yesterday, startTime: "00:00", endTime: "01:00" })).body.id as string;
+    expect((await claim(staff.token, old)).body.error).toBe("shift_started");
+
+    // Release: the manager takes Stína off her 20–00 shift and offers it to everyone.
+    expect((await call(schedule.PATCH, { slug: "alpha", path: "schedule", method: "PATCH", token: manager.token, body: { shiftId: own, open: true } })).status).toBe(200);
+    const released = (await adminDb.doc(`tv_companies/${A}/shifts/${own}`).get()).data()!;
+    expect([released.uid, released.name, released.status, released.releasedFrom]).toEqual(["", "", "open", staff.uid]);
+    expect(await pushedTags()).toContain(`${staff.uid}:open_${own}`);
+    // Assigning an open shift to someone by hand makes it a normal shift again.
+    await call(schedule.PATCH, { slug: "alpha", path: "schedule", method: "PATCH", token: manager.token, body: { shiftId: own, uid: manager.uid } });
+    expect((await adminDb.doc(`tv_companies/${A}/shifts/${own}`).get()).data()!.status).toBe("scheduled");
+    expect((await claim(staff.token, own)).body.error).toBe("shift_taken");
   });
 });

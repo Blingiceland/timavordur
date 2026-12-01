@@ -11,7 +11,7 @@ import { labourShareBp } from "@/lib/payroll/plan-cost";
 
 interface Bucket { items: number; hours: number; grossCents: number | null; costCents: number | null; unpriced: number }
 interface Summary { total: Bucket; byDay: (Bucket & { date: string })[]; byPerson: (Bucket & { uid: string; name: string })[] }
-interface View { from: string; to: string; planned: Summary; actual: Summary; unpricedPeople: string[] }
+interface View { from: string; to: string; planned: Summary; actual: Summary; unpricedPeople: string[]; openShifts?: number }
 
 const kr = (c: number | null) => (c === null ? "—" : `${formatKr(c)} kr`);
 const krShort = (c: number | null) => (c === null ? "—" : `${Math.round(c / 100_000)} þ.`);
@@ -73,6 +73,11 @@ export default function PlanCost({ slug, user, lang, from, to, refreshKey }: { s
                   <span className="text-muted"> {is ? "plan" : "plan"} · </span>
                   <strong>{pct(labourShareBp(view.actual.total.costCents, salesCents))}</strong>
                   <span className="text-muted"> {is ? "raun" : "actual"}</span>
+                </span>
+              )}
+              {(view.openShifts ?? 0) > 0 && (
+                <span className="text-muted" style={{ fontSize: "0.8rem" }}>
+                  ✨ {is ? `${view.openShifts} ${view.openShifts === 1 ? "laus vakt" : "lausar vaktir"} ekki verðlagðar` : `${view.openShifts} open ${view.openShifts === 1 ? "shift" : "shifts"} not priced`}
                 </span>
               )}
               {view.unpricedPeople.length > 0 && (
