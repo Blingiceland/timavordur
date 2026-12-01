@@ -34,10 +34,10 @@ export interface HoursSummary {
 
 export const emptySummary = (): HoursSummary => ({ day: 0, p33: 0, p45: 0, p55: 0, p90: 0, overtime: 0, sick: 0, sickDay: 0, sick33: 0, sick45: 0, sick55: 0, sick90: 0, total: 0, grossCents: 0 });
 
-type WindowColumn = "day" | "p33" | "p45" | "p55" | "p90" | "overtime";
+export type WindowColumn = "day" | "p33" | "p45" | "p55" | "p90" | "overtime";
 
 /** The column a worked line's window belongs to (overtime first: a weekly-overtime line keeps no window). */
-function windowOf(l: PayLine): WindowColumn | null {
+export function windowOf(l: PayLine): WindowColumn | null {
   if (l.overtime || l.kind === "day_overtime") return "overtime";
   if (l.kind === "day") return "day";
   if (l.kind === "evening") return "p33";

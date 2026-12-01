@@ -24,6 +24,7 @@ import * as attendance from "@/app/api/[slug]/attendance/route";
 import * as splitRoute from "@/app/api/[slug]/corrections/split/route";
 import * as pushRoute from "@/app/api/[slug]/push/route";
 import * as cronRoute from "@/app/api/cron/reminders/route";
+import * as payMe from "@/app/api/[slug]/pay/me/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
@@ -1206,5 +1207,61 @@ describe("áminningar: push subscriptions and the reminder job", () => {
     expect(mails).toEqual([quiet.uid + "@a.is", "staff@a.is"]);
     const claimed = (await adminDb.collection(`tv_companies/${A}/reminders`).get()).docs.map((d) => d.id).sort();
     expect(claimed).toEqual([`start_${ids.quiet}`, `start_${ids.staff}`].sort());
+  });
+});
+
+describe("launin mín: a person's own pay, live", () => {
+  it("folds the period into payslip rows that add up, holiday pay apart, and tells nobody else's", async () => {
+    await seedTerms(A, staff.uid);
+    await seedPunch(A, staff.uid, "in", `${dayIn(3)}T19:00:00Z`);
+    await seedPunch(A, staff.uid, "out", `${dayIn(4)}T01:00:00Z`);
+    const r = await call(payMe.GET, { slug: "alpha", path: "pay/me", token: staff.token, query: `period=${LAST}` });
+    expect(r.status).toBe(200);
+    expect(r.body.period).toMatchObject({ key: LAST, startDate: P.startDate, endDateInclusive: P.endDateInclusive });
+    expect(r.body.hours).toBe(6);
+    expect(typeof r.body.grossCents).toBe("number");
+    expect(r.body.grossCents as number).toBeGreaterThan(0);
+    const rows = r.body.rows as { key: string; hours: number; amountCents: number }[];
+    expect(rows.reduce((s, x) => s + x.hours, 0)).toBeCloseTo(6, 5);
+    expect(rows.reduce((s, x) => s + x.amountCents, 0)).toBe(r.body.grossCents);
+    expect(rows.every((x) => ["day", "p33", "p45", "p55", "p90"].includes(x.key))).toBe(true);
+    expect(r.body.orlofBp as number).toBeGreaterThanOrEqual(1017);
+    expect(r.body.orlofCents as number).toBeGreaterThan(0);
+    expect(r.body).not.toHaveProperty("cost");
+    // The manager asking the same endpoint gets the manager's own (empty) pay — never the staff member's.
+    const m = await call(payMe.GET, { slug: "alpha", path: "pay/me", token: manager.token, query: `period=${LAST}&uid=${staff.uid}` });
+    expect(m.status).toBe(200);
+    expect([m.body.hours, m.body.grossCents, m.body.rows]).toEqual([0, 0, []]);
+    expect((await call(payMe.GET, { slug: "alpha", path: "pay/me", token: staff.token, query: "period=2026-13" })).status).toBe(400);
+    expect((await call(payMe.GET, { slug: "alpha", path: "pay/me", token: outsider.token })).status).toBe(403);
+  });
+
+  it("says in plain words why pay cannot be calculated, and projects the planned shifts still ahead", async () => {
+    // Punches but no terms: blocked, with the reason the person can act on.
+    await seedPunch(A, staff.uid, "in", `${dayIn(5)}T10:00:00Z`);
+    await seedPunch(A, staff.uid, "out", `${dayIn(5)}T14:00:00Z`);
+    const r = await call(payMe.GET, { slug: "alpha", path: "pay/me", token: staff.token, query: `period=${LAST}` });
+    expect(r.body.status).toBe("blocked");
+    expect(r.body.grossCents).toBeNull();
+    expect(r.body.hours).toBe(4);
+    const codes = (r.body.issues as { code: string; textIs: string }[]);
+    expect(codes.some((i) => i.code === "missing_terms" && i.textIs.includes("vaktstjóra"))).toBe(true);
+
+    // With terms: a planned shift tomorrow is projected onto the current period (when tomorrow is still inside it).
+    await seedTerms(A, staff.uid);
+    const cur = periodContaining(Date.now());
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    await adminDb.collection("tv_companies").doc(A).collection("shifts").add({ uid: staff.uid, name: "staff", date: tomorrow, startTime: "18:00", endTime: "00:00", status: "scheduled", source: "single" });
+    const p = await call(payMe.GET, { slug: "alpha", path: "pay/me", token: staff.token });
+    expect(p.status).toBe(200);
+    expect((p.body.period as { key: string }).key).toBe(cur.key);
+    const projected = p.body.projected as { shifts: number; hours: number; grossCents: number | null };
+    if (tomorrow <= cur.endDateInclusive) {
+      expect(projected.shifts).toBe(1);
+      expect(projected.hours).toBe(6);
+      expect(projected.grossCents as number).toBeGreaterThan(0);
+    } else {
+      expect(projected.shifts).toBe(0);
+    }
   });
 });

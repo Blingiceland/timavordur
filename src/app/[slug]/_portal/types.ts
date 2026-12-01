@@ -118,6 +118,32 @@ export interface PortalShift {
   notes?: string;
   source?: string;    // "single" | "template"
   templateId?: string;
+  /** Pay estimate for the shift (only on the caller's own shifts, or for manager+). */
+  estimate?: { hours: number; grossCents: number | null; status: "complete" | "estimate" | "blocked"; draftRates: boolean; issues: string[] };
+}
+
+// ── My pay (GET /api/[slug]/pay/me) ───────────────────────────────────────────
+export interface PayRowView {
+  key: string;
+  labelIs: string;
+  labelEn: string;
+  hours: number;
+  amountCents: number | null;
+}
+
+export interface MyPayView {
+  period: { key: string; startDate: string; endDateInclusive: string };
+  periodStatus: "draft" | "reviewed" | "locked";
+  fromSnapshot: boolean;
+  status: "complete" | "estimate" | "blocked";
+  hours: number;
+  absenceHours: number;
+  grossCents: number | null;
+  orlofCents: number | null;
+  orlofBp: number | null;
+  rows: PayRowView[];
+  issues: { code: string; severity: string; textIs: string; textEn: string }[];
+  projected: { shifts: number; hours: number; grossCents: number | null };
 }
 
 export interface PortalData {
