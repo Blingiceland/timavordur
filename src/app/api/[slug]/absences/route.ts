@@ -12,6 +12,7 @@ import { loadDayShifts } from "@/lib/server/correction-service";
 import { accessFail, fail, handle, json } from "@/lib/server/http";
 import { assertNotLocked } from "@/lib/server/payroll-service";
 import { absencesCol, staffCol } from "@/lib/server/refs";
+import { resolveShift } from "@/lib/server/schedule-service";
 import { sickEntitlementFor } from "@/lib/server/sick-entitlement-service";
 import { cleanStr, isDate, isDocId, isTime, readJsonObject } from "@/lib/validation";
 import type { Role } from "@/lib/types";
@@ -46,9 +47,12 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   });
 }
 
-// POST /api/[slug]/absences — { uid, date, startTime, endTime, note?, overEntitlement? } (manager+ for
-// those below them). A day past the employee's veikindaréttur answers 409 entitlement_exhausted
-// until the manager sends overEntitlement: true; the record then says so.
+// POST /api/[slug]/absences — { uid, date, startTime, endTime, note?, overEntitlement? } or
+// { uid, shiftId, note?, overEntitlement? } (manager+ for those below them). With shiftId the
+// sick shift IS the planned shift: its day and times are read from the plan on the server, so
+// the pay follows the shift the person was to work. A day past the employee's veikindaréttur
+// answers 409 entitlement_exhausted until the manager sends overEntitlement: true; the record
+// then says so.
 export async function POST(req: NextRequest, { params }: Ctx) {
   const { slug } = await params;
   return handle("absences POST", { slug }, async () => {
@@ -57,8 +61,17 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const { company, decoded, role } = access;
     const body = await readJsonObject(req);
     if (!body) return fail("invalid_body", 400);
-    const { uid, date, startTime, endTime } = body;
+    const { uid } = body;
     if (!isDocId(uid)) return fail("invalid_uid", 400);
+    let { date, startTime, endTime } = body as { date?: unknown; startTime?: unknown; endTime?: unknown };
+    let shiftId: string | null = null;
+    if (body.shiftId !== undefined) {
+      if (typeof body.shiftId !== "string") return fail("invalid_shift_id", 400);
+      const shift = await resolveShift(company.id, body.shiftId); // 400 / 404 / 409 as HttpError
+      if (shift.uid !== uid) return fail("shift_not_employee", 400);
+      shiftId = body.shiftId;
+      date = shift.date; startTime = shift.startTime; endTime = shift.endTime;
+    }
     if (!isDate(date)) return fail("invalid_date", 400);
     if (date > tomorrow()) return fail("future_date", 400);
     if (!isTime(startTime) || !isTime(endTime)) return fail("invalid_time", 400);
@@ -86,7 +99,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 
     const ref = absencesCol(company.id).doc();
     const record = {
-      uid, name: target.data()!.name || "", kind: "sick" as const, date, startTime, endTime,
+      uid, name: target.data()!.name || "", kind: "sick" as const, date, startTime, endTime, shiftId,
       startAt: Timestamp.fromMillis(span.start), endAt: Timestamp.fromMillis(span.end), note, beyondEntitlement, status: "active" as const,
       createdBy: decoded.uid, createdAt: FieldValue.serverTimestamp(), voidedBy: null, voidedAt: null, voidReason: null,
     };
@@ -98,7 +111,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     }, batch);
     await batch.commit();
     const entitlement = sickEntitlementOn({ ...input, sickDates: [...input.sickDates, date] });
-    return json({ id: ref.id, hours: (span.end - span.start) / HOUR, beyondEntitlement, entitlement });
+    return json({ id: ref.id, date, startTime, endTime, shiftId, hours: (span.end - span.start) / HOUR, beyondEntitlement, entitlement });
   });
 }
 

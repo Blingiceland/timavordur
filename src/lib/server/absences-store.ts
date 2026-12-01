@@ -19,6 +19,8 @@ export interface AbsenceRecord {
   note: string;
   /** Recorded although the sick-leave entitlement was already used up (the manager confirmed). */
   beyondEntitlement: boolean;
+  /** The planned shift (schedule id) the sick day stands in for, when it was recorded from the plan. */
+  shiftId: string | null;
   status: "active" | "void";
   createdBy: string;
   createdAt: string;
@@ -33,7 +35,7 @@ export function absenceFromDoc(id: string, d: FirebaseFirestore.DocumentData): A
   return {
     id, uid: d.uid, name: d.name ?? "", kind: d.kind === "sick" ? "sick" : "sick", date: d.date, startTime: d.startTime, endTime: d.endTime,
     startAt: d.startAt?.toMillis?.() ?? Date.parse(d.startAt), endAt: d.endAt?.toMillis?.() ?? Date.parse(d.endAt),
-    note: d.note ?? "", beyondEntitlement: d.beyondEntitlement === true, status: d.status === "void" ? "void" : "active",
+    note: d.note ?? "", beyondEntitlement: d.beyondEntitlement === true, shiftId: typeof d.shiftId === "string" ? d.shiftId : null, status: d.status === "void" ? "void" : "active",
     createdBy: d.createdBy ?? "", createdAt: iso(d.createdAt), voidedBy: d.voidedBy ?? null, voidedAt: d.voidedAt ? iso(d.voidedAt) : null, voidReason: d.voidReason ?? null,
   };
 }
