@@ -180,7 +180,10 @@ function ScheduleMock() {
           </div>
         ))}
       </div>
-      <div style={{ marginTop: 10, fontSize: "0.68rem", color: "var(--text-muted)" }}>Fastar vaktir endurtaka sig sjálfkrafa · hver vakt sýnir áætluð laun á taxta dagsins</div>
+      <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: "0.68rem", color: "var(--text-muted)" }}>
+        <span>Fastar vaktir endurtaka sig sjálfkrafa</span>
+        <span>💸 Launakostnaður vikunnar · Plan: <strong style={{ color: "var(--warning)" }}>1.184.000 kr</strong> · Raun til þessa: <strong style={{ color: "var(--accent)" }}>612.400 kr</strong></span>
+      </div>
     </WindowFrame>
   );
 }
@@ -314,7 +317,7 @@ function SwapsMock() {
 const FEATURES: { tag: string; title: string; desc: string; mock: ReactNode }[] = [
   { tag: "Stimpilklukka", title: "Klukka inn og út á sekúndu", desc: "Starfsfólk stimplar sig inn með notendanafni og PIN í eigin síma eða á sameiginlegu tæki, aðeins á Wi-Fi staðarins ef þú vilt. Appið fer á heimaskjáinn og sýnir næstu vaktir með áætluðum launum.", mock: <ClockMock /> },
   { tag: "Laun í beinni", title: "Starfsfólk sér launin sín um leið", desc: "Brúttólaun tímabilsins til þessa, sundurliðuð í dagvinnu, álag, yfirvinnu og veikindi, og hvað vaktirnar sem eftir eru í planinu bæta við. Engar óvæntar tölur á launaseðli, færri spurningar til þín.", mock: <MyPayMock /> },
-  { tag: "Vaktaplan", title: "Vikuplan sem allir sjá", desc: "Stakar vaktir og fastar vaktir sem endurtaka sig sjálfkrafa. Starfsfólk sér sínar vaktir og allt planið; vaktstjórar breyta með einum smelli og sjá áætluð laun hverrar vaktar á taxta dagsins.", mock: <ScheduleMock /> },
+  { tag: "Vaktaplan", title: "Vikuplan sem allir sjá", desc: "Stakar vaktir og fastar vaktir sem endurtaka sig sjálfkrafa. Starfsfólk sér sínar vaktir og allt planið; vaktstjórar breyta með einum smelli. Eigandinn sér hvað vikan kostar áður en hún er unnin, og hvað hún hefur kostað til þessa, á dag og á starfsmann.", mock: <ScheduleMock /> },
   { tag: "Vikuyfirlit", title: "Plan, raun og veikindi á einum skjá", desc: "Hver mætti, hver ekki, hver er veikur og hver vann umfram plan. Smelltu á dag til að skrá veikindi á vaktina sem átti að vinna, staðfesta vakt eins og plan eða laga stimplun.", mock: <WeekOverviewMock /> },
   { tag: "Áminningar", title: "Ýtiskilaboð þegar það skiptir máli", desc: "Tíu mínútum fyrir vakt ef ekki er stimplað inn. Vaktstjórinn fær boð korteri eftir vaktbyrjun ef enginn mætti. Og „gleymdist að stimpla út?“ áður en 15 tíma vakt verður til í tímaskýrslunni.", mock: <RemindersMock /> },
   { tag: "Tímaskýrslur & laun", title: "Laun reiknuð eftir kjarasamningi", desc: "Álagstímabil SA og Eflingar, aldurs- og starfsaldursþrep úr kennitölu og ráðningardegi, orlof, lífeyrir og tryggingagjald. Leiðréttu vakt, settu inn ógreitt hlé, skráðu veikindi, læstu uppgjörinu og sendu bókaranum Excel.", mock: <TimesheetMock /> },

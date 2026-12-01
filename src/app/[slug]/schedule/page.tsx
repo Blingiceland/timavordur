@@ -5,6 +5,7 @@ import Link from "next/link";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import WeekOverview from "./WeekOverview";
+import PlanCost from "./PlanCost";
 
 type Lang = "is" | "en";
 const T = {
@@ -322,6 +323,11 @@ export default function SchedulePage() {
             })}
           </div>
         </div>
+      )}
+
+      {/* Labour cost of the week, planned and actual — pay figures, so admin/owner only */}
+      {["admin", "owner"].includes(myRole) && (
+        <PlanCost slug={slug} user={user} lang={lang} from={toYMD(weekStart)} to={toYMD(addDays(weekStart, 6))} refreshKey={`${reloadKey}-${shifts.length}-${loading}`} />
       )}
 
       {/* Week overview: plan, clocked and sick per employee and day */}

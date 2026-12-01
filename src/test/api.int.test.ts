@@ -25,6 +25,7 @@ import * as splitRoute from "@/app/api/[slug]/corrections/split/route";
 import * as pushRoute from "@/app/api/[slug]/push/route";
 import * as cronRoute from "@/app/api/cron/reminders/route";
 import * as payMe from "@/app/api/[slug]/pay/me/route";
+import * as planCost from "@/app/api/[slug]/plan-cost/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
@@ -1263,5 +1264,52 @@ describe("launin mín: a person's own pay, live", () => {
     } else {
       expect(projected.shifts).toBe(0);
     }
+  });
+});
+
+describe("launakostnaður úr planinu: planned against actual, admin and owner only", () => {
+  const A_DAY = dayIn(8);
+  const addShift = (uid: string, date: string, startTime: string, endTime: string) =>
+    adminDb.collection("tv_companies").doc(A).collection("shifts").add({ uid, name: uid, date, startTime, endTime, status: "scheduled", source: "single" });
+
+  it("prices every planned shift and every worked span of the range, per day and per person", async () => {
+    await seedTerms(A, staff.uid);
+    await seedTerms(A, manager.uid);
+    await addShift(staff.uid, A_DAY, "18:00", "00:00");
+    await addShift(manager.uid, A_DAY, "12:00", "18:00");
+    await addShift(staff.uid, dayIn(9), "18:00", "02:00");
+    // Worked: staff did 19:00–01:00 on A_DAY instead of 18–24.
+    await seedPunch(A, staff.uid, "in", `${A_DAY}T19:00:00Z`);
+    await seedPunch(A, staff.uid, "out", `${dayIn(9)}T01:00:00Z`);
+    const r = await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: admin.token, query: `from=${A_DAY}&to=${dayIn(14)}` });
+    expect(r.status).toBe(200);
+    const v = r.body as { planned: { total: Record<string, number>; byDay: { date: string; items: number; hours: number; costCents: number }[]; byPerson: { uid: string; hours: number; costCents: number }[] }; actual: { total: Record<string, number>; byDay: { date: string; hours: number }[] }; unpricedPeople: string[] };
+    expect(v.planned.byDay.length).toBe(7);
+    expect(v.planned.total.items).toBe(3);
+    expect(v.planned.total.hours).toBe(20);
+    expect(v.planned.total.unpriced).toBe(0);
+    expect(v.planned.total.grossCents).toBeGreaterThan(0);
+    expect(v.planned.total.costCents).toBeGreaterThan(v.planned.total.grossCents);
+    expect(v.planned.byDay[0]).toMatchObject({ date: A_DAY, items: 2, hours: 12 });
+    expect(v.planned.byDay[1]).toMatchObject({ date: dayIn(9), items: 1, hours: 8 });
+    expect(v.planned.byPerson.find((p) => p.uid === staff.uid)?.hours).toBe(14);
+    // Actual: six worked hours, on the day the shift started.
+    expect(v.actual.total.hours).toBe(6);
+    expect(v.actual.total.costCents).toBeGreaterThan(0);
+    expect(v.actual.byDay[0].hours).toBe(6);
+    expect(v.actual.byDay[1].hours).toBe(0);
+    expect(v.unpricedPeople).toEqual([]);
+  });
+
+  it("names people without terms instead of guessing, and refuses managers and bad ranges", async () => {
+    await addShift(staff.uid, A_DAY, "18:00", "00:00");
+    const r = await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: owner.token, query: `from=${A_DAY}&to=${A_DAY}` });
+    expect(r.status).toBe(200);
+    expect((r.body.planned as { total: { costCents: number | null; unpriced: number } }).total).toMatchObject({ costCents: null, unpriced: 1 });
+    expect(r.body.unpricedPeople).toEqual([staff.uid]);
+    expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: manager.token, query: `from=${A_DAY}&to=${A_DAY}` })).status).toBe(403);
+    expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: staff.token, query: `from=${A_DAY}&to=${A_DAY}` })).status).toBe(403);
+    expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: admin.token, query: `from=${A_DAY}&to=${dayIn(60)}` })).status).toBe(400);
+    expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: admin.token })).status).toBe(400);
   });
 });

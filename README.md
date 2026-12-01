@@ -207,6 +207,25 @@ Endapunkturinn `GET /api/[slug]/pay/me?period=YYYY-MM` skilar **aðeins launum �
 Læst tímabil kemur úr læsta uppgjörinu. Hrein samantekt í `src/lib/payroll/pay-summary.ts`
 (`payRows`, `projectPay`, `orlofBpOf`, `issueText`).
 
+## Launakostnaður úr planinu
+
+Efst á vaktaplanssíðunni sjá stjórnendur og eigendur spjaldið „Launakostnaður vikunnar": hvað
+planið kostar (hver vakt verðlögð á sínum degi með kjörum viðkomandi) og hvað klukkan segir að
+vikan hafi kostað til þessa (unnar vaktir og veikindi verðlögð af vélinni), bæði sem
+**launakostnaður** — brúttólaun + orlof + mótframlag í lífeyrissjóð + sjóðsgjöld + tryggingagjald
+(`src/lib/payroll/cost.ts`) — og brúttó. Sundurliðun á dag (plan klst / plan kostnaður / raun klst
+/ raun kostnaður) og á starfsmann. Vakt yfir miðnætti telst með deginum sem hún byrjar. Fólk sem
+vantar kjör hjá er nefnt á nafn og talan verður „—" í stað þess að giska.
+
+Slái eigandinn inn áætlaða veltu vikunnar birtist **launahlutfall** (kostnaður ÷ velta) fyrir plan
+og raun; veltan er aðeins geymd í vafranum (`localStorage`), ekki á þjóninum. Tenging við sölukerfi
+er ekki til.
+
+Endapunktur `GET /api/[slug]/plan-cost?from&to` (admin+, að hámarki 35 dagar; vaktstjóri sér
+viðveru en ekki laun). Þjónusta `src/lib/server/plan-cost-service.ts`, hrein samantekt
+`src/lib/payroll/plan-cost.ts` (`summarizeCost`, `labourShareBp`, `dateRange`). `estimateShift`
+skilar nú líka `costCents`.
+
 ## Uppsetning (þróun)
 
 1. **Umhverfisbreytur** — afritaðu `.env.example` í `.env.local` og fylltu út
