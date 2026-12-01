@@ -38,6 +38,7 @@ const T = {
     entBasis: "Gr. 8.1 kjarasamnings SA og Eflingar. 1 mánuður = 21,67 dagar × vinnudagar á viku ÷ 5 (aðferð SA).",
     planShift: "Vakt í plani", usePlan: "Nota", fromPlan: "úr plani", noPlan: "Engin vakt í plani þennan dag — settu inn tíma vaktarinnar sem átti að vinna",
     sickCols: ["Veik. DV", "Veik. 33%", "Veik. 45%", "Veik. 55%", "Veik. 90%"],
+    breakBtn: "Hlé", breakFrom: "Hlé frá", breakTo: "Hlé til", breakHint: "Ólaunað hlé: vaktin skiptist í tvennt um hléð og hver hluti er verðlagður eftir sínum tíma. Fer í aðgerðaskrá.", breakSaved: "Hlé sett inn",
     employee: "Starfsmaður", totalHours: "Samtals klst", overtime: "Yfirvinna", allCompany: "Allir samtals", summaryExcel: "Sækja samantekt í Excel", details: "Nánar um hvern starfsmann",
   },
   en: {
@@ -64,6 +65,7 @@ const T = {
     entBasis: "Art. 8.1 of the SA–Efling agreement. 1 month = 21.67 days × work days a week ÷ 5 (SA's method).",
     planShift: "Planned shift", usePlan: "Use", fromPlan: "from the plan", noPlan: "No planned shift that day — enter the times of the shift that was to be worked",
     sickCols: ["Sick DV", "Sick 33%", "Sick 45%", "Sick 55%", "Sick 90%"],
+    breakBtn: "Break", breakFrom: "Break from", breakTo: "Break to", breakHint: "Unpaid break: the shift is split in two around it and each part is priced on its own time. Written to the audit log.", breakSaved: "Break inserted",
     employee: "Employee", totalHours: "Total hours", overtime: "Overtime", allCompany: "Everyone", summaryExcel: "Download summary for Excel", details: "Details per employee",
   },
 };
@@ -82,7 +84,7 @@ const hhmm = (iso: string) => iso.slice(11, 16);
 const kr = (c: number | null) => (c === null ? "—" : `${formatKr(c)} kr`);
 
 /** A shift being edited or added in an employee's card; edits go through the corrections API, sick leave through the absences API. */
-interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" | "sick"; shiftId?: string | null }
+interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" | "sick" | "break"; shiftId?: string | null }
 /** A shift in the plan for the day a sick shift is recorded on (schedule API). */
 interface PlannedLite { id: string; uid: string; startTime: string; endTime: string; source: "single" | "template" }
 
@@ -215,15 +217,15 @@ export default function TimesheetsPage() {
     return list.find(s => s.id === e.shiftId && s.startTime === e.inTime && s.endTime === e.outTime) ?? null;
   };
 
-  const sendCorrection = async (uid: string, body: Record<string, unknown>) => {
+  const sendCorrection = async (uid: string, body: Record<string, unknown>, path = "corrections", savedText: string | null = null) => {
     if (!user) return false;
     setEditBusy(true); setEditMsg(null);
     try {
       const tok = await user.getIdToken();
-      const res = await fetch(`/api/${slug}/corrections`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: JSON.stringify({ uid, ...body }) });
+      const res = await fetch(`/api/${slug}/${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: JSON.stringify({ uid, ...body }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setEditMsg({ uid, ok: false, text: CORRECTION_ERRORS[d.error]?.[lang === "is" ? 0 : 1] ?? `${d.error || res.status}` }); return false; }
-      setEditMsg(d.applied === false ? { uid, ok: true, text: t.requestSent } : null);
+      setEditMsg(d.applied === false ? { uid, ok: true, text: t.requestSent } : savedText ? { uid, ok: true, text: savedText } : null);
       await fetchData();
       return true;
     } catch { setEditMsg({ uid, ok: false, text: lang === "is" ? "Netvilla" : "Network error" }); return false; }
@@ -266,6 +268,13 @@ export default function TimesheetsPage() {
         r = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify({ ...body, overEntitlement: true }) });
       }
       if (r.ok) setEdit(null);
+      return;
+    }
+    if (edit.mode === "break") {
+      // Setja inn hlé: the shift is split around the break in one transaction (corrections/split).
+      if (!edit.inTime || !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: CORRECTION_ERRORS.invalid_break[lang === "is" ? 0 : 1] }); return; }
+      const ok = await sendCorrection(edit.uid, { date: edit.date, punchIds: edit.replaces, breakStart: edit.inTime, breakEnd: edit.outTime, reason: edit.reason }, "corrections/split", t.breakSaved);
+      if (ok) setEdit(null);
       return;
     }
     if (!edit.inTime && !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: t.timeRequired }); return; }
@@ -405,16 +414,17 @@ export default function TimesheetsPage() {
                 <tr>
                   <td colSpan={span} style={{ background: "var(--bg-surface)" }}>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
-                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.cols[0]}</span><input type="date" className="form-input" value={edit.date} disabled={edit.mode === "edit"} onChange={e => setEdit(f => f && { ...f, date: e.target.value })} /></label>
-                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.inT}</span><input type="time" className="form-input" value={edit.inTime} onChange={e => setEdit(f => f && { ...f, inTime: e.target.value })} /></label>
-                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.outT}</span><input type="time" className="form-input" value={edit.outTime} onChange={e => setEdit(f => f && { ...f, outTime: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.cols[0]}</span><input type="date" className="form-input" value={edit.date} disabled={edit.mode === "edit" || edit.mode === "break"} onChange={e => setEdit(f => f && { ...f, date: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{edit.mode === "break" ? t.breakFrom : t.inT}</span><input type="time" className="form-input" value={edit.inTime} onChange={e => setEdit(f => f && { ...f, inTime: e.target.value })} /></label>
+                      <label className="form-group" style={{ margin: 0 }}><span className="form-label">{edit.mode === "break" ? t.breakTo : t.outT}</span><input type="time" className="form-input" value={edit.outTime} onChange={e => setEdit(f => f && { ...f, outTime: e.target.value })} /></label>
                       <label className="form-group" style={{ margin: 0 }}><span className="form-label">{edit.mode === "sick" ? t.note : t.reason}</span><input className="form-input" value={edit.reason} onChange={e => setEdit(f => f && { ...f, reason: e.target.value })} /></label>
                     </div>
                     <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
                       {edit.mode === "sick" && <span className="badge" style={{ color: "#f0a500" }}>{t.sick}</span>}
+                      {edit.mode === "break" && <span className="badge">{t.breakBtn}</span>}
                       <button className="btn btn--primary btn--sm" disabled={editBusy} onClick={submitEdit}>{editBusy ? "…" : t.saveT}</button>
                       <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
-                      <span className="text-muted" style={{ fontSize: "0.78rem" }}>{edit.mode === "sick" ? t.sickHint : t.editHint}</span>
+                      <span className="text-muted" style={{ fontSize: "0.78rem" }}>{edit.mode === "sick" ? t.sickHint : edit.mode === "break" ? t.breakHint : t.editHint}</span>
                     </div>
                     {edit.mode === "sick" && (() => {
                       const list = plan[`${edit.uid}|${edit.date}`];
@@ -504,13 +514,14 @@ export default function TimesheetsPage() {
                                       {isAdmin && !sh.absence && (
                                         <>
                                           <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: sh.date, inTime: hhmm(sh.start), outTime: sh.open ? "" : hhmm(sh.end), reason: "", replaces: sh.punchIds, mode: "edit" }); }}>{t.edit}</button>
+                                          {!sh.open && <button className="btn btn--ghost btn--sm" disabled={editBusy} title={t.breakHint} onClick={() => { setEditMsg(null); setEdit({ uid: s.uid, date: sh.date, inTime: "", outTime: "", reason: "", replaces: sh.punchIds, mode: "break" }); }}>{t.breakBtn}</button>}
                                           <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => removeShift(s.uid, sh.date, sh.punchIds)}>{t.remove}</button>
                                         </>
                                       )}
                                     </td>
                                   </tr>
                                 ))}
-                                {openDay[key] && edit?.uid === s.uid && edit.mode === "edit" && edit.date === d.date && editor}
+                                {openDay[key] && edit?.uid === s.uid && (edit.mode === "edit" || edit.mode === "break") && edit.date === d.date && editor}
                               </Fragment>
                             );
                           })}

@@ -446,6 +446,14 @@ describe("weekly overtime (gr. 3.1.4 / 3.2.4) and working arrangements", () => {
     const r = run({ punches: [...shift("2026-03-25T14:00:00Z", "2026-03-25T23:00:00Z"), ...shift("2026-03-26T06:00:00Z", "2026-03-26T10:00:00Z")] });
     expect(r.issues.map((i) => i.code)).toContain("short_rest");
   });
+
+  it("a break of up to 4 h between the two parts of a shift is not a rest period and is not flagged", () => {
+    const r = run({ punches: [...shift("2026-03-25T11:00:00Z", "2026-03-25T15:00:00Z"), ...shift("2026-03-25T15:45:00Z", "2026-03-25T23:00:00Z")] });
+    expect(r.issues.map((i) => i.code)).not.toContain("short_rest");
+    expect(r.totals.hours).toBe(11.25);
+    const long = run({ punches: [...shift("2026-03-25T10:00:00Z", "2026-03-25T14:00:00Z"), ...shift("2026-03-25T19:00:00Z", "2026-03-25T23:00:00Z")] });
+    expect(long.issues.map((i) => i.code)).toContain("short_rest"); // five hours apart is not a break
+  });
 });
 
 describe("planned mode (2027 preview)", () => {

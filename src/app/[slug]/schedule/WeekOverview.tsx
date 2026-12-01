@@ -27,6 +27,8 @@ const T = {
     requestSent: "Beiðni send til samþykktar annars stjórnanda", saved: "Vistað", sickSaved: "Veikindi skráð",
     entExhausted: "Veikindaréttur fullnýttur", entConfirm: "Skrá samt og greiða eins og unna vakt?", beyond: "umfram rétt",
     timeRequired: "Settu inn a.m.k. einn tíma", bothRequired: "Settu inn upphaf og lok",
+    breakBtn: "Hlé", breakFrom: "Hlé frá", breakTo: "Hlé til", breakSaved: "Hlé sett inn",
+    breakHint: "Ólaunað hlé: vaktin skiptist í tvennt um hléð og hver hluti er verðlagður eftir sínum tíma.",
     status: { empty: "", planned: "Í plani", worked: "Unnin", unplanned: "Unnin, ekki í plani", sick: "Veikindi", missed: "Vakt ekki stimpluð" } as Record<CellStatus, string>,
     legend: "Stikan sýnir daginn frá 00:00 til 06:00 næsta morgun. Ljós = plan, dökk = stimplað, gul = veikindi. Smelltu á dag til að breyta viðveru.",
     legendStaff: "Stikan sýnir daginn frá 00:00 til 06:00 næsta morgun. Ljós = plan, dökk = stimplað, gul = veikindi.",
@@ -44,6 +46,8 @@ const T = {
     requestSent: "Request sent for another manager's approval", saved: "Saved", sickSaved: "Sick leave recorded",
     entExhausted: "Sick-leave entitlement used up", entConfirm: "Record anyway and pay as if worked?", beyond: "beyond entitlement",
     timeRequired: "Enter at least one time", bothRequired: "Enter start and end",
+    breakBtn: "Break", breakFrom: "Break from", breakTo: "Break to", breakSaved: "Break inserted",
+    breakHint: "Unpaid break: the shift is split in two around it and each part is priced on its own time.",
     status: { empty: "", planned: "Planned", worked: "Worked", unplanned: "Worked, not planned", sick: "Sick leave", missed: "Shift not clocked" } as Record<CellStatus, string>,
     legend: "The bar shows the day from 00:00 to 06:00 the next morning. Light = plan, dark = clocked, amber = sick. Click a day to change attendance.",
     legendStaff: "The bar shows the day from 00:00 to 06:00 the next morning. Light = plan, dark = clocked, amber = sick.",
@@ -74,8 +78,8 @@ interface Props {
 
 interface Attendance { shifts: ActualShiftLite[]; absences: SickShiftLite[] }
 interface Dialog { uid: string; name: string; date: string }
-/** A worked shift being edited (punchIds) or added (null) in the dialog, or sick leave typed by hand. */
-interface RowEdit { kind: "work" | "sick"; punchIds: string[] | null; inTime: string; outTime: string; reason: string }
+/** A worked shift being edited (punchIds) or added (null), a break splitting a shift (punchIds), or sick leave typed by hand. */
+interface RowEdit { kind: "work" | "sick" | "break"; punchIds: string[] | null; inTime: string; outTime: string; reason: string }
 
 export default function WeekOverview(p: Props) {
   const { slug, user, lang, weekStart, isManager } = p;
@@ -125,13 +129,13 @@ export default function WeekOverview(p: Props) {
     return { ok: res.ok, status: res.status, body };
   }, [user, slug]);
 
-  /** A direct correction for those below the caller; for anyone else it files a request. */
-  const correction = async (uid: string, body: Record<string, unknown>) => {
+  /** A direct correction for those below the caller; for anyone else it files a request. A break goes to corrections/split. */
+  const correction = async (uid: string, body: Record<string, unknown>, path: "corrections" | "corrections/split" = "corrections") => {
     setBusy(true); setMsg(null);
     try {
-      const r = await api("corrections", { method: "POST", body: JSON.stringify({ uid, ...body }) });
+      const r = await api(path, { method: "POST", body: JSON.stringify({ uid, ...body }) });
       if (!r.ok) { setMsg({ ok: false, text: errorText(CORRECTION_ERRORS, r.body.error, lang, `${r.body.error || r.status}`) }); return false; }
-      setMsg({ ok: true, text: r.body.applied === false ? t.requestSent : t.saved });
+      setMsg({ ok: true, text: r.body.applied === false ? t.requestSent : path === "corrections/split" ? t.breakSaved : t.saved });
       setRowEdit(null); refresh();
       return true;
     } catch { setMsg({ ok: false, text: t.netErr }); return false; }
@@ -170,6 +174,11 @@ export default function WeekOverview(p: Props) {
     if (rowEdit.kind === "sick") {
       if (!rowEdit.inTime || !rowEdit.outTime) { setMsg({ ok: false, text: t.bothRequired }); return; }
       await recordSick(dialog.uid, { date: dialog.date, startTime: rowEdit.inTime, endTime: rowEdit.outTime, note: rowEdit.reason });
+      return;
+    }
+    if (rowEdit.kind === "break") {
+      if (!rowEdit.inTime || !rowEdit.outTime) { setMsg({ ok: false, text: errorText(CORRECTION_ERRORS, "invalid_break", lang, t.bothRequired) }); return; }
+      await correction(dialog.uid, { date: dialog.date, punchIds: rowEdit.punchIds ?? [], breakStart: rowEdit.inTime, breakEnd: rowEdit.outTime, reason: rowEdit.reason }, "corrections/split");
       return;
     }
     if (!rowEdit.inTime && !rowEdit.outTime) { setMsg({ ok: false, text: t.timeRequired }); return; }
@@ -305,6 +314,7 @@ export default function WeekOverview(p: Props) {
                     <span className="text-muted">{fmtH(hoursOf(Date.parse(a.start), Date.parse(a.end)))} {t.hours}{a.open ? ` · ${t.inProgress}` : ""}</span>
                     <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                       {!editing && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setMsg(null); setRowEdit({ kind: "work", punchIds: a.punchIds, inTime: hhmm(a.start), outTime: a.open ? "" : hhmm(a.end), reason: "" }); }}>{t.edit}</button>}
+                      {!a.open && <button className="btn btn--ghost btn--sm" disabled={busy} title={t.breakHint} onClick={() => { setMsg(null); setRowEdit({ kind: "break", punchIds: a.punchIds, inTime: "", outTime: "", reason: "" }); }}>{t.breakBtn}</button>}
                       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { if (window.confirm(t.removeConfirm)) correction(dialog.uid, { date: dialog.date, replaces: a.punchIds, reason: t.removedReason }); }}>{t.remove}</button>
                     </span>
                   </div>
@@ -328,12 +338,14 @@ export default function WeekOverview(p: Props) {
             {rowEdit && (
               <div style={{ marginTop: 10, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8 }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8 }}>
-                  <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.inT}</span><input type="time" className="form-input" value={rowEdit.inTime} onChange={e => setRowEdit(r => r && { ...r, inTime: e.target.value })} /></label>
-                  <label className="form-group" style={{ margin: 0 }}><span className="form-label">{t.outT}</span><input type="time" className="form-input" value={rowEdit.outTime} onChange={e => setRowEdit(r => r && { ...r, outTime: e.target.value })} /></label>
+                  <label className="form-group" style={{ margin: 0 }}><span className="form-label">{rowEdit.kind === "break" ? t.breakFrom : t.inT}</span><input type="time" className="form-input" value={rowEdit.inTime} onChange={e => setRowEdit(r => r && { ...r, inTime: e.target.value })} /></label>
+                  <label className="form-group" style={{ margin: 0 }}><span className="form-label">{rowEdit.kind === "break" ? t.breakTo : t.outT}</span><input type="time" className="form-input" value={rowEdit.outTime} onChange={e => setRowEdit(r => r && { ...r, outTime: e.target.value })} /></label>
                   <label className="form-group" style={{ margin: 0 }}><span className="form-label">{rowEdit.kind === "sick" ? t.note : t.reason}</span><input className="form-input" value={rowEdit.reason} onChange={e => setRowEdit(r => r && { ...r, reason: e.target.value })} /></label>
                 </div>
+                {rowEdit.kind === "break" && <div className="text-muted" style={{ fontSize: "0.75rem", marginTop: 6 }}>{t.breakHint}</div>}
                 <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
                   {rowEdit.kind === "sick" && <span className="badge" style={{ color: SICK }}>{t.sick}</span>}
+                  {rowEdit.kind === "break" && <span className="badge">{t.breakBtn}</span>}
                   <button className="btn btn--primary btn--sm" disabled={busy} onClick={submitRow}>{busy ? "…" : t.save}</button>
                   <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => setRowEdit(null)}>{t.cancel}</button>
                 </div>

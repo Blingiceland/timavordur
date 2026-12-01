@@ -32,6 +32,10 @@ export const CORRECTION_ERRORS: Record<string, [string, string]> = {
   replace_partial_shift: ["Veldu heila vakt", "Choose a whole shift"],
   punches_changed_since_request: ["Stimplanir breyttust — endurhlaða og reyna aftur", "Punches changed — reload and retry"],
   forbidden: ["Þú hefur ekki heimild til þessa", "You are not allowed to do this"],
+  direct_required: ["Hlé má aðeins setja inn hjá þeim sem eru undir þér (eigandi: hjá hverjum sem er)", "A break can only be inserted for those below you (the owner: for anyone)"],
+  invalid_break: ["Settu inn upphaf og lok hlésins", "Enter the start and end of the break"],
+  break_outside_shift: ["Hléð þarf að vera innan vaktarinnar", "The break must lie inside the shift"],
+  break_shift_open: ["Vaktin er ekki lokuð — ljúktu henni fyrst", "The shift is not closed — end it first"],
 };
 
 export const errorText = (table: Record<string, [string, string]>, code: unknown, lang: Lang, fallback: string) =>

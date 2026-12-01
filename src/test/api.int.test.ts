@@ -21,6 +21,7 @@ import * as bulkTerms from "@/app/api/[slug]/terms/bulk/route";
 import * as absences from "@/app/api/[slug]/absences/route";
 import * as entitlement from "@/app/api/[slug]/absences/entitlement/route";
 import * as attendance from "@/app/api/[slug]/attendance/route";
+import * as splitRoute from "@/app/api/[slug]/corrections/split/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
@@ -766,6 +767,70 @@ describe("week overview: attendance, and sick leave recorded for the planned shi
     const col = (name: string) => Number(total[header.indexOf(name)].replace(",", "."));
     expect([col("veikindi"), col("veikindi_dv"), col("dv") + col("alag_33") + col("alag_45") + col("alag_55"), col("samtals_klst")]).toEqual([12, 0, 0, 12]);
     expect(col("veikindi_33") + col("veikindi_45") + col("veikindi_55") + col("veikindi_90")).toBe(12);
+  });
+});
+
+describe("Setja inn hlé — an unpaid break splits a recorded shift", () => {
+  type Sh = { start: string; end: string };
+  const split = (token: string, body: Record<string, unknown>) => call(splitRoute.POST, { slug: "alpha", method: "POST", path: "corrections/split", token, body });
+
+  it("a manager splits an employee's night shift around a break; both parts count, the break does not, and no rest warning follows", async () => {
+    await seedTerms(A, staff.uid);
+    const inId = await seedPunch(A, staff.uid, "in", `${dayIn(2)}T20:00:00Z`);
+    const outId = await seedPunch(A, staff.uid, "out", `${dayIn(3)}T03:00:00Z`);
+    const r = await split(manager.token, { uid: staff.uid, date: dayIn(2), punchIds: [inId, outId], breakStart: "00:30", breakEnd: "01:00", reason: "Matarhlé" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ applied: true, hours: { first: 4.5, second: 2, break: 0.5 } });
+    const ids = r.body.ids as string[];
+
+    // Two shifts, 6.5 h in all, each priced on its own windows; the half-hour gap is a break, not short rest.
+    type S = { totalHours: number; issues: { code: string }[]; lines: { sourceId: string; durationMs: number }[] };
+    const ts = await call(timesheets.GET, { slug: "alpha", path: "timesheets", token: admin.token, query: `period=${LAST}&uid=${staff.uid}` });
+    const s = (ts.body.summaries as S[])[0];
+    expect(s.totalHours).toBe(6.5);
+    expect(s.issues.map((i) => i.code)).not.toContain("short_rest");
+    expect(new Set(s.lines.filter((l) => l.durationMs > 0).map((l) => l.sourceId)).size).toBe(2);
+    const att = await call(attendance.GET, { slug: "alpha", path: "attendance", token: staff.token, query: `from=${dayIn(2)}&to=${dayIn(2)}` });
+    expect((att.body.shifts as Sh[]).map((x) => [x.start.slice(11, 16), x.end.slice(11, 16)])).toEqual([["20:00", "00:30"], ["01:00", "03:00"]]);
+
+    // The original punches are superseded by the first correction; two approved direct corrections point at each other; one audit entry.
+    const co = adminDb.collection("tv_companies").doc(A);
+    expect((await co.collection("punchRecords").doc(inId).get()).data()!.supersededBy).toBe(ids[0]);
+    expect((await co.collection("punchRecords").doc(outId).get()).data()!.supersededBy).toBe(ids[0]);
+    const corr = (await co.collection("punchCorrections").get()).docs.map((d) => ({ id: d.id, ...d.data() })) as { id: string; inTime: string; outTime: string; status: string; direct: boolean; splitWith: string; reason: string }[];
+    expect(corr.map((c) => [c.inTime, c.outTime, c.status, c.direct, c.reason]).sort()).toEqual([["01:00", "03:00", "approved", true, "Matarhlé"], ["20:00", "00:30", "approved", true, "Matarhlé"]]);
+    expect(corr.find((c) => c.id === ids[0])!.splitWith).toBe(ids[1]);
+    const audit = await co.collection("auditLog").where("action", "==", "punch.correction.split").get();
+    expect(audit.size).toBe(1);
+    expect(audit.docs[0].data().after.break).toEqual({ start: "00:30", end: "01:00" });
+    // The live punch state follows the last punch that still counts (the second part's out).
+    expect((await co.collection("punchState").doc(staff.uid).get()).data()).toMatchObject({ open: false, lastPunchId: `corr_${ids[1]}_out` });
+  });
+
+  it("only a direct edit may split, and the break must lie inside a closed shift of that day", async () => {
+    const inId = await seedPunch(A, staff.uid, "in", `${dayIn(2)}T10:00:00Z`);
+    const outId = await seedPunch(A, staff.uid, "out", `${dayIn(2)}T16:00:00Z`);
+    const body = { uid: staff.uid, date: dayIn(2), punchIds: [inId, outId], breakStart: "12:00", breakEnd: "12:30" };
+    expect((await split(staff.token, body)).status).toBe(403);
+    expect((await split(manager.token, { ...body, uid: manager.uid })).body.error).toBe("direct_required");
+    expect((await split(manager.token, { ...body, uid: admin.uid })).body.error).toBe("direct_required");
+    expect((await split(manager.token, { ...body, breakStart: "16:00", breakEnd: "16:30" })).body.error).toBe("break_outside_shift");
+    expect((await split(manager.token, { ...body, breakStart: "09:00", breakEnd: "10:30" })).body.error).toBe("break_outside_shift");
+    expect((await split(manager.token, { ...body, breakStart: "10:00", breakEnd: "10:30" })).body.error).toBe("break_outside_shift");
+    expect((await split(manager.token, { ...body, punchIds: [inId] })).body.error).toBe("replace_partial_shift");
+    expect((await split(manager.token, { ...body, punchIds: ["nope"] })).body.error).toBe("replace_not_on_day");
+    expect((await split(manager.token, { ...body, breakStart: "25:00" })).body.error).toBe("invalid_break");
+    expect((await split(manager.token, { ...body, punchIds: [] })).body.error).toBe("invalid_replaces");
+    expect((await split(manager.token, { ...body, uid: "nobody" })).status).toBe(404);
+    // A lone punch-in is not a closed shift.
+    const open = await seedPunch(A, staff.uid, "in", `${dayIn(4)}T10:00:00Z`);
+    expect((await split(manager.token, { uid: staff.uid, date: dayIn(4), punchIds: [open], breakStart: "12:00", breakEnd: "12:30" })).body.error).toBe("break_shift_open");
+    // Nothing changed.
+    expect((await adminDb.collection("tv_companies").doc(A).collection("punchCorrections").get()).size).toBe(0);
+    // The owner splits their own shift directly.
+    const oIn = await seedPunch(A, owner.uid, "in", `${dayIn(2)}T10:00:00Z`);
+    const oOut = await seedPunch(A, owner.uid, "out", `${dayIn(2)}T16:00:00Z`);
+    expect((await split(owner.token, { uid: owner.uid, date: dayIn(2), punchIds: [oIn, oOut], breakStart: "12:00", breakEnd: "12:30" })).status).toBe(200);
   });
 });
 

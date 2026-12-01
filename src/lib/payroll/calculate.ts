@@ -17,6 +17,8 @@ export const ENGINE_VERSION = "2026.10.1";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MIN_REST_HOURS = 11;
+/** A gap of at most this many hours between two recorded shifts is a break (hlé) within one working day, not a rest period. */
+export const BREAK_MAX_HOURS = 4;
 
 export type LineKind = SliceKind | "salary" | "fixed_addition" | "adjustment";
 
@@ -351,11 +353,12 @@ export function calculateEmployeePeriod(input: CalculationInput): EmployeeCalcul
     merged.push(line);
   }
 
-  // 6. Rest between shifts (gr. 2.4) — warning only.
+  // 6. Rest between shifts (gr. 2.4) — warning only. A short gap is a break inside one
+  //    working day (a shift split with "Setja inn hlé"), not a rest period.
   const inPeriod = intervals.filter((iv) => iv.end > period.start && iv.start < period.end);
   for (let i = 1; i < (input.intervalsOnly ? 0 : inPeriod.length); i++) {
     const gap = inPeriod[i].start - inPeriod[i - 1].end;
-    if (gap >= 0 && gap < MIN_REST_HOURS * HOUR) issues.push({ code: "short_rest", severity: "warning", date: ymd(inPeriod[i].start) });
+    if (gap > BREAK_MAX_HOURS * HOUR && gap < MIN_REST_HOURS * HOUR) issues.push({ code: "short_rest", severity: "warning", date: ymd(inPeriod[i].start) });
   }
 
   // 7. Totals, cost, status.
