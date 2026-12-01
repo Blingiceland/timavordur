@@ -57,6 +57,10 @@ export interface Company {
   lastActivity?: string | null;
   /** Set when the owner closed the company: permanent deletion allowed from this date. */
   deleteAfter?: string | null;
+  /** DK payroll: our pay rows → the bookkeeper's launaliðanúmer (see payroll/dk-csv.ts). */
+  dkWageItems?: Record<string, string>;
+  /** DK payroll: the "Deild" column of the import file. */
+  dkDepartment?: string;
 }
 
 // ── Staff (tv_companies/{id}/staff/{uid}) ────────────────────────────────────

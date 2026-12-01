@@ -26,6 +26,7 @@ import * as pushRoute from "@/app/api/[slug]/push/route";
 import * as cronRoute from "@/app/api/cron/reminders/route";
 import * as payMe from "@/app/api/[slug]/pay/me/route";
 import * as planCost from "@/app/api/[slug]/plan-cost/route";
+import * as dkExport from "@/app/api/[slug]/payroll/export/dk/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
@@ -1311,5 +1312,78 @@ describe("launakostnaður úr planinu: planned against actual, admin and owner o
     expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: staff.token, query: `from=${A_DAY}&to=${A_DAY}` })).status).toBe(403);
     expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: admin.token, query: `from=${A_DAY}&to=${dayIn(60)}` })).status).toBe(400);
     expect((await call(planCost.GET, { slug: "alpha", path: "plan-cost", token: admin.token })).status).toBe(400);
+  });
+});
+
+describe("dk Laun: the import file for the bookkeeper", () => {
+  const ITEMS = { day: "1", p33: "21", p45: "22", p55: "23", p90: "24", overtime: "30", skriftir: "905" };
+  const dk = (token: string, query: string) => call(dkExport.GET, { slug: "alpha", path: "payroll/export/dk", token, query });
+
+  it("needs the launaliðanúmer mapping, then writes Kennitala;Deild;Nafn and one column per launaliður", async () => {
+    await seedStaff(A, staff.uid, { role: "staff", email: "staff@a.is", authType: "google", name: "Stína Prófdóttir", ssn: "150690-2399" });
+    await seedTerms(A, staff.uid);
+    await seedPunch(A, staff.uid, "in", `${dayIn(3)}T19:00:00Z`);
+    await seedPunch(A, staff.uid, "out", `${dayIn(4)}T01:00:00Z`);
+    expect((await dk(admin.token, `period=${LAST}&draft=1`)).body.error).toBe("dk_items_not_configured");
+
+    // Owner maps the rows; the settings round-trip keeps only valid codes.
+    const s = await call(settings.PATCH, { slug: "alpha", path: "admin/settings", method: "PATCH", token: owner.token, body: { dkWageItems: { ...ITEMS, sickDay: " " }, dkDepartment: "10" } });
+    expect(s.status).toBe(200);
+    expect(s.body.dkWageItems).toEqual(ITEMS);
+    expect((await call(settings.GET, { slug: "alpha", path: "admin/settings", token: admin.token })).body).toMatchObject({ dkWageItems: ITEMS, dkDepartment: "10" });
+    expect((await call(settings.PATCH, { slug: "alpha", path: "admin/settings", method: "PATCH", token: owner.token, body: { dkWageItems: { day: "1;2" } } })).status).toBe(400);
+    expect((await call(settings.PATCH, { slug: "alpha", path: "admin/settings", method: "PATCH", token: admin.token, body: { dkWageItems: ITEMS } })).status).toBe(403);
+
+    // A locked period is required unless draft=1.
+    expect((await dk(admin.token, `period=${LAST}`)).body.error).toBe("period_not_locked");
+    const r = await dk(admin.token, `period=${LAST}&draft=1`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Content-Type")).toContain("charset=utf-8");
+    const lines = r.text.replace(/^﻿/, "").split("\r\n");
+    expect(lines[0]).toBe("Kennitala;Deild;Nafn;1;21;22;23;24;30;905");
+    const cells = lines[1].split(";");
+    expect(cells.slice(0, 3)).toEqual(["1506902399", "10", "Stína Prófdóttir"]);
+    const hours = cells.slice(3, 9).map((c) => (c === "" ? 0 : Number(c.replace(",", ".")))).reduce((a, b) => a + b, 0);
+    expect(hours).toBeCloseTo(6, 5);
+    expect(cells[9]).toBe("");
+    expect(lines[2]).toBe("");
+    const audit = await adminDb.collection(`tv_companies/${A}/auditLog`).where("action", "==", "payroll.export.dk").get();
+    expect(audit.size).toBe(1);
+    expect(audit.docs[0].data().after).toMatchObject({ rows: 1, forced: false, status: "draft" });
+
+    // Latin-1 for an older dk that cannot read UTF-8.
+    const a = await dk(admin.token, `period=${LAST}&draft=1&enc=ansi`);
+    expect(a.headers.get("Content-Type")).toContain("windows-1252");
+    expect((await dk(manager.token, `period=${LAST}&draft=1`)).status).toBe(403);
+    expect((await dk(admin.token, "period=2026-13&draft=1")).status).toBe(400);
+  });
+
+  it("stops and names what would fall out — rows without a number, people without a kennitala — until forced", async () => {
+    await seedStaff(A, staff.uid, { role: "staff", email: "staff@a.is", authType: "google", name: "Stína", ssn: "150690-2399" });
+    await seedStaff(A, manager.uid, { role: "manager", email: "mgr@a.is", authType: "google", name: "Magnús" }); // no kennitala
+    await seedTerms(A, staff.uid);
+    await seedTerms(A, manager.uid);
+    for (const u of [staff.uid, manager.uid]) {
+      await seedPunch(A, u, "in", `${dayIn(5)}T10:00:00Z`);
+      await seedPunch(A, u, "out", `${dayIn(5)}T16:00:00Z`);
+    }
+    await call(settings.PATCH, { slug: "alpha", path: "admin/settings", method: "PATCH", token: owner.token, body: { dkWageItems: { p33: "21" } } });
+    const r = await dk(admin.token, `period=${LAST}&draft=1`);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe("dk_export_incomplete");
+    const unmapped = r.body.unmapped as { key: string; amount: number }[];
+    expect(unmapped.map((u) => u.key)).toContain("day"); // 10–16 on a weekday is day rate; a weekend day lands in p45 — either way unmapped
+    expect(unmapped.reduce((s, u) => s + u.amount, 0)).toBeCloseTo(12, 5);
+    expect(r.body.missingKennitala).toEqual([]); // nothing of Magnús lands in a mapped column, so he is not even a row
+    await call(settings.PATCH, { slug: "alpha", path: "admin/settings", method: "PATCH", token: owner.token, body: { dkWageItems: { day: "1", p45: "22" } } });
+    const r2 = await dk(admin.token, `period=${LAST}&draft=1`);
+    expect(r2.status).toBe(409);
+    expect(r2.body.missingKennitala).toEqual(["Magnús"]);
+    const forced = await dk(admin.token, `period=${LAST}&draft=1&force=1`);
+    expect(forced.status).toBe(200);
+    const lines = forced.text.replace(/^﻿/, "").split("\r\n").filter(Boolean);
+    expect(lines.length).toBe(2); // header + Stína
+    expect(lines[1].startsWith("1506902399;;Stína;")).toBe(true);
+    expect(forced.headers.get("X-Dk-Rows")).toBe("1");
   });
 });

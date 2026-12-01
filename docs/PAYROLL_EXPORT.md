@@ -45,3 +45,14 @@ Hnappurinn „Sækja í Excel“ á tímaskýrslusíðunni. Þetta er ekki launa
 - Sama kóðun og hér að ofan. Skráarnafn endar á `_DROG` ef tímabilið er ekki læst.
 - Ein lína á hverja vakt: `Nafn; Kennitala; Dagsetning; Vikudagur; Inn; Út; Klst; Athugasemd`, og síðan `SAMTALS`-lína á hvern starfsmann.
 - Vaktir eru settar saman úr launalínunum (`src/lib/payroll/timesheet-csv.ts`), svo klukkustundirnar eru alltaf þær sömu og í launaútreikningnum. Vakt sem nær yfir tímabilsmörk er klippt við mörkin, og vakt í gangi er merkt „Vakt í gangi (áætlun)“.
+
+## dk Laun (launakerfi bókarans)
+
+Skrá sem dk Laun les beint inn í launakeyrslu: **Laun → Launakeyrsla → Skráning tíma/launa → F5 Valmynd → Lesa úr CSV-skrá inn í launakeyrslu** (launakeyrslan þarf að vera til fyrst). Sniðið er það sem dk skjalfestir (desk.dk.is, „Lesa úr CSV-skrá inn í launakeyrslu“): ein lína á hvern starfsmann, dálkarnir `Kennitala; Deild; Nafn` og síðan einn dálkur á hvern launalið með **launaliðanúmerinu sem fyrirsögn** og einingunum (klukkustundum) í reitunum. Ekkert annað má vera í skránni.
+
+- Slóð: `GET /api/{slug}/payroll/export/dk?period=YYYY-MM[&draft=1][&force=1][&enc=utf8|ansi]` (aðeins admin/owner). Án `draft=1` fæst aðeins læst tímabil. Hnappurinn „Sækja dk-skrá“ á launavinnslusíðunni.
+- Vörpun: eigandinn skráir launaliðanúmer bókarans í Stillingum („Launakerfi bókarans: dk“) fyrir hvern lið: dagvinna, 33%, 45%, 55%, 90%, yfirvinna, veikindi í hverjum álagsflokki og skriftir, auk „Deild“. Sama númer á fleiri liðum leggur tímana saman í einn dálk. Liður án númers fer **ekki** í skrána; sé tími þar svarar endapunkturinn `409 dk_export_incomplete` með listanum (`unmapped`, `missingKennitala`) þar til kallað er með `force=1`. Engin vörpun → `409 dk_items_not_configured`.
+- Innihald: klukkustundir úr sömu launalínum og uppgjörið (`summarizeLines`), tveir aukastafir með kommu; skriftir sem heil krónutala á frádráttarlið sem stilltur er með 1 kr á einingu. Mánaðarlaun, fastar viðbætur, leiðréttingar og orlof fara ekki í skrána — dk reiknar þau sjálft út frá launþegaskráningu.
+- Kennitala er skrifuð sem 10 tölustafir án bandstriks; starfsmaður án gildrar kennitölu er skilinn eftir og nefndur. Nafn og deild fá `'` fremst byrji þau á formúlutákni.
+- Kóðun: UTF-8 með BOM, `;` og tugabrot með kommu, CRLF (íslenskt Excel-CSV). dk-greinin tilgreinir hvorki skiltákn né kóðun; sýni dk skrítna stafi í nöfnum er `&enc=ansi` (Latin-1/Windows) til vara. Fyrsta innlestur hjá bókaranum staðfestir þetta.
+- Aðgerðaskrá: `payroll.export.dk` með fjölda lína, dálkum, kóðun og hvort `force` var notað.

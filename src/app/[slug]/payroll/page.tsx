@@ -99,6 +99,35 @@ function PayrollInner() {
     URL.revokeObjectURL(url);
   };
 
+  // The dk Laun import file. A 409 lists what would be left out; the user may still take the file.
+  const downloadDk = async (draft: boolean, force = false) => {
+    const tok = await user!.getIdToken();
+    const res = await fetch(`/api/${slug}/payroll/export/dk?period=${key}${draft ? "&draft=1" : ""}${force ? "&force=1" : ""}`, { headers: { Authorization: `Bearer ${tok}` } });
+    if (res.status === 409) {
+      const d = await res.json().catch(() => ({}));
+      if (d.error === "dk_items_not_configured") { setMsg({ ok: false, text: is ? "Stilltu fyrst launaliði dk í Stillingum á forsíðu gáttarinnar." : "Set the dk wage items in Settings first." }); return; }
+      if (d.error === "dk_export_incomplete") {
+        const labels: Record<string, string> = { day: "dagvinna", p33: "33%", p45: "45%", p55: "55%", p90: "90%", overtime: "yfirvinna", sickDay: "veikindi dagvinna", sick33: "veikindi 33%", sick45: "veikindi 45%", sick55: "veikindi 55%", sick90: "veikindi 90%", skriftir: "skriftir" };
+        const un = (d.unmapped as { key: string; amount: number }[]).map((u) => `${labels[u.key] ?? u.key} (${u.amount})`).join(", ");
+        const mk = (d.missingKennitala as string[]).join(", ");
+        const text = (is ? "Þetta fer EKKI í dk-skrána:" : "This will NOT be in the dk file:")
+          + (un ? `\n• ${is ? "Liðir án launaliðanúmers" : "Rows without an item number"}: ${un}` : "")
+          + (mk ? `\n• ${is ? "Án kennitölu" : "No kennitala"}: ${mk}` : "")
+          + `\n\n${is ? "Sækja skrána samt?" : "Download the file anyway?"}`;
+        if (confirm(text)) await downloadDk(draft, true);
+        return;
+      }
+      setMsg({ ok: false, text: `${res.status}: ${d.error}` }); return;
+    }
+    if (!res.ok) { const d = await res.json().catch(() => ({})); setMsg({ ok: false, text: `${res.status}: ${d.error}` }); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `dk_${slug}_${key}${draft ? "_DROG" : ""}.csv`; a.click();
+    URL.revokeObjectURL(url);
+    setMsg({ ok: true, text: is ? `dk-skrá sótt (${res.headers.get("X-Dk-Rows") ?? "?"} starfsmenn).` : `dk file downloaded (${res.headers.get("X-Dk-Rows") ?? "?"} employees).` });
+  };
+
   const createAdj = async () => {
     const { res, d } = await api("/payroll/adjustments", { method: "POST", body: JSON.stringify({ ...adjForm, amountKr: Number(adjForm.amountKr) }) });
     if (res.ok) { setAdjForm({ uid: "", originalPeriodKey: "", targetPeriodKey: "", amountKr: "", description: "" }); setMsg({ ok: true, text: is ? "✅ Leiðrétting skráð — bíður samþykkis annars aðila" : "✅ Adjustment recorded — awaits approval" }); load(); }
@@ -144,6 +173,9 @@ function PayrollInner() {
               {data.status === "locked"
                 ? <button className="btn btn--primary btn--sm" onClick={() => download(false)}>{is ? "Sækja CSV (læst)" : "Download CSV (locked)"}</button>
                 : <button className="btn btn--ghost btn--sm" onClick={() => download(true)}>{is ? "Sækja drög (CSV, ekki uppgjör)" : "Download draft (CSV, not payroll)"}</button>}
+              {data.status === "locked"
+                ? <button className="btn btn--secondary btn--sm" onClick={() => downloadDk(false)} title={is ? "Skrá sem dk Laun les inn í launakeyrslu" : "The file dk Laun imports into a payroll run"}>{is ? "Sækja dk-skrá" : "Download dk file"}</button>
+                : <button className="btn btn--ghost btn--sm" onClick={() => downloadDk(true)}>{is ? "dk-skrá (drög)" : "dk file (draft)"}</button>}
             </div>
             {!data.periodEnded && data.status !== "locked" && <p className="text-muted" style={{ fontSize: "0.82rem" }}>{is ? "Tímabilinu er ekki lokið — ekki hægt að læsa." : "The period has not ended — cannot lock yet."}</p>}
             {data.blockers.length > 0 && (

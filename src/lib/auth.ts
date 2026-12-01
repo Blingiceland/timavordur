@@ -50,7 +50,11 @@ export function companyFromDoc(id: string, d: FirebaseFirestore.DocumentData): C
     requireApproval: d.requireApproval !== false,
     ipRestriction: d.ipRestriction || { enabled: false, allowedIPs: [] },
     businessType: d.businessType === "restaurant" ? "restaurant" : "bar",
+    weeklyOvertimeHours: typeof d.weeklyOvertimeHours === "number" ? d.weeklyOvertimeHours : null,
     wageCategories: d.wageCategories || [],
+    status: d.status === "suspended" || d.status === "pending_review" ? d.status : "active",
+    dkWageItems: d.dkWageItems && typeof d.dkWageItems === "object" ? (d.dkWageItems as Record<string, string>) : undefined,
+    dkDepartment: typeof d.dkDepartment === "string" ? d.dkDepartment : undefined,
   };
 }
 
