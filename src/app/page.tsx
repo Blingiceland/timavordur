@@ -4,7 +4,7 @@ import { Showcase } from "./_home/Showcase";
 // What the product does, in two lists: what the employer gets and what the staff get.
 const FOR_EMPLOYERS = [
   { icon: "📊", title: "Laun eftir kjarasamningi", desc: "Dagvinna, 33%, 45%, 55% næturálag kráa og 90% stórhátíðarálag, aldurs- og starfsaldursþrep, yfirvinna eftir þínum reglum. Reiknað úr staðfestum taxtatöflum SA og Eflingar." },
-  { icon: "🧾", title: "Uppgjör sem bókarinn fær tilbúið", desc: "Læstu launatímabilinu 25.–24. með óbreytanlegu afriti og sæktu Excel með tímum í hverjum álagsflokki, veikindum, skriftum og launakostnaði: orlof, lífeyrir, tryggingagjald." },
+  { icon: "🧾", title: "Uppgjör sem bókarinn fær tilbúið", desc: "Læstu launatímabilinu 25.–24. með óbreytanlegu afriti og sæktu Excel með tímum í hverjum álagsflokki, veikindum og skriftum, eða skrána sem dk Laun les beint inn í launakeyrsluna." },
   { icon: "📅", title: "Vaktaplan og vikuyfirlit", desc: "Stakar og fastar vaktir, vikuyfirlit sem leggur plan, raun og veikindi saman, og Viðveru-gluggi til að laga daginn á staðnum." },
   { icon: "💸", title: "Launakostnaður áður en vikan er unnin", desc: "Hvað planið kostar með orlofi, lífeyri og tryggingagjaldi, á dag og á starfsmann, og hvað vikan hefur kostað til þessa. Sláðu inn áætlaða veltu og sjáðu launahlutfallið." },
   { icon: "🤒", title: "Veikindi rétt reiknuð", desc: "Veikindadagur skráist á vaktina sem átti að vinna og er greiddur eins og hún, með sínu álagi. Veikindarétturinn telst eftir starfstíma (gr. 8.1) og kerfið lætur vita þegar hann er búinn." },

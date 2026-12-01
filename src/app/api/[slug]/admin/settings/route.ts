@@ -6,7 +6,8 @@ import { normaliseAllowList } from "@/lib/ip";
 import { accessFail, fail, handle, json } from "@/lib/server/http";
 import { companyRef } from "@/lib/server/refs";
 import { REGISTRATION_FIELD_KEYS } from "@/lib/staff-fields";
-import { isEnum, readJsonObject, unknownKeys } from "@/lib/validation";
+import { cleanStr, isEnum, readJsonObject, unknownKeys } from "@/lib/validation";
+import { cleanDkWageItems } from "@/lib/payroll/dk-csv";
 
 const FIELD_KEYS: readonly string[] = REGISTRATION_FIELD_KEYS;
 const LEVELS = ["required", "optional", "hidden"] as const;
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
     const access = await verifyCompanyRole(req, slug, "admin");
     if (isAccessError(access)) return accessFail(access);
     const c = access.company;
-    return json({ registrationFields: c.registrationFields, ipRestriction: c.ipRestriction, requireApproval: c.requireApproval, businessType: c.businessType });
+    return json({ registrationFields: c.registrationFields, ipRestriction: c.ipRestriction, requireApproval: c.requireApproval, businessType: c.businessType, dkWageItems: c.dkWageItems ?? {}, dkDepartment: c.dkDepartment ?? "" });
   });
 }
 
@@ -29,7 +30,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ sl
     if (isAccessError(access)) return accessFail(access);
     const body = await readJsonObject(req);
     if (!body) return fail("invalid_body", 400);
-    const extra = unknownKeys(body, ["registrationFields", "ipRestriction", "requireApproval", "businessType", "onboardingDismissed"]);
+    const extra = unknownKeys(body, ["registrationFields", "ipRestriction", "requireApproval", "businessType", "onboardingDismissed", "dkWageItems", "dkDepartment"]);
     if (extra.length) return fail(`field_not_allowed:${extra.join(",")}`, 400);
 
     const updates: Record<string, unknown> = {};
@@ -63,6 +64,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ sl
     if (body.onboardingDismissed !== undefined) {
       if (typeof body.onboardingDismissed !== "boolean") return fail("onboardingDismissed:boolean", 400);
       updates["onboarding.dismissed"] = body.onboardingDismissed;
+    }
+    if (body.dkWageItems !== undefined) {
+      const clean = cleanDkWageItems(body.dkWageItems);
+      if (!clean) return fail("dkWageItems:invalid", 400);
+      updates.dkWageItems = clean;
+    }
+    if (body.dkDepartment !== undefined) {
+      if (typeof body.dkDepartment !== "string" || body.dkDepartment.length > 40) return fail("dkDepartment:invalid", 400);
+      updates.dkDepartment = cleanStr(body.dkDepartment, 40);
     }
     if (Object.keys(updates).length === 0) return fail("no_changes", 400);
 

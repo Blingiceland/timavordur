@@ -18,6 +18,7 @@ import { DataControls } from "./_portal/DataControls";
 import { CompleteProfile } from "./_portal/CompleteProfile";
 import { Reminders } from "./_portal/Reminders";
 import { MyPay } from "./_portal/MyPay";
+import { DkSettings } from "./_portal/DkSettings";
 import { formatKr } from "@/lib/payroll/money";
 import { OnboardingCard, type OnboardingState } from "./_portal/Onboarding";
 
@@ -1431,6 +1432,7 @@ export default function CompanyPortal() {
                 <SettingsStatus section="fields" />
               </div>
             </div>
+            {user && <DkSettings user={user} slug={slug} lang={lang === "en" ? "en" : "is"} />}
             {user && <DataControls user={user} slug={slug} lang={lang === "en" ? "en" : "is"} />}
           </div>
         )}
