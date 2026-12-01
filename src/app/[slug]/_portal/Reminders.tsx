@@ -31,12 +31,17 @@ const LEVEL: Record<Role, number> = { staff: 1, manager: 2, admin: 3, owner: 4 }
 export function Reminders({ user, slug, lang, role }: { user: User; slug: string; lang: "is" | "en"; role: Role }) {
   const is = lang !== "en";
   const manager = LEVEL[role] >= LEVEL.manager;
-  const [supported, setSupported] = useState<boolean | null>(null);
+  // Only ever mounted after sign-in on the client, so the browser can be inspected up front.
+  const [supported] = useState<boolean>(() =>
+    typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+  const [env] = useState(() => ({
+    ios: typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent),
+    standalone: typeof window !== "undefined" && (window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true),
+  }));
   const [sub, setSub] = useState<PushSubscription | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [env, setEnv] = useState({ ios: false, standalone: false });
 
   const api = useCallback(async (method: string, body?: unknown) => {
     const token = await user.getIdToken();
@@ -52,19 +57,13 @@ export function Reminders({ user, slug, lang, role }: { user: User; slug: string
   }, [api]);
 
   useEffect(() => {
-    const ok = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    setSupported(ok);
-    setEnv({
-      ios: /iPhone|iPad|iPod/.test(navigator.userAgent),
-      standalone: window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true,
-    });
     refresh().catch(() => undefined);
-    if (!ok) return;
+    if (!supported) return;
     navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
       .then((reg) => reg.pushManager.getSubscription())
       .then(setSub)
       .catch(() => undefined);
-  }, [refresh]);
+  }, [refresh, supported]);
 
   const enable = async () => {
     setBusy(true); setMsg(null);
