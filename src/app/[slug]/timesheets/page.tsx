@@ -11,8 +11,7 @@ import type { EmployerCost } from "@/lib/payroll/cost";
 import { shiftsFromLines } from "@/lib/payroll/timesheet-csv";
 import { addSummary, emptySummary, summarizeByDay, summarizeLines, type HoursSummary } from "@/lib/payroll/hours-summary";
 import type { SickEntitlementResult } from "@/lib/payroll/sick-entitlement";
-
-type Lang = "is" | "en";
+import { ABSENCE_ERRORS, CORRECTION_ERRORS, type Lang } from "../_portal/shift-errors";
 
 const T = {
   is: {
@@ -37,6 +36,8 @@ const T = {
     entExhausted: "Veikindaréttur fullnýttur", entUsed: "nýttir síðustu 12 mánuði", entLeft: "eftir", entDays: "dögum", entDaysOf: "af", entPerWeek: "vinnudagar á viku að meðaltali",
     entDayPay: "næsti dagur er á dagvinnulaunum skv. samningi (greiddur hér eins og unnin vakt)", entConfirm: "Skrá samt og greiða eins og unna vakt?",
     entBasis: "Gr. 8.1 kjarasamnings SA og Eflingar. 1 mánuður = 21,67 dagar × vinnudagar á viku ÷ 5 (aðferð SA).",
+    planShift: "Vakt í plani", usePlan: "Nota", fromPlan: "úr plani", noPlan: "Engin vakt í plani þennan dag — settu inn tíma vaktarinnar sem átti að vinna",
+    sickCols: ["Veik. DV", "Veik. 33%", "Veik. 45%", "Veik. 55%", "Veik. 90%"],
     employee: "Starfsmaður", totalHours: "Samtals klst", overtime: "Yfirvinna", allCompany: "Allir samtals", summaryExcel: "Sækja samantekt í Excel", details: "Nánar um hvern starfsmann",
   },
   en: {
@@ -61,6 +62,8 @@ const T = {
     entExhausted: "Sick-leave entitlement used up", entUsed: "used in the last 12 months", entLeft: "left", entDays: "days", entDaysOf: "of", entPerWeek: "work days a week on average",
     entDayPay: "the next day is on day pay per the agreement (paid here as if worked)", entConfirm: "Record anyway and pay as if worked?",
     entBasis: "Art. 8.1 of the SA–Efling agreement. 1 month = 21.67 days × work days a week ÷ 5 (SA's method).",
+    planShift: "Planned shift", usePlan: "Use", fromPlan: "from the plan", noPlan: "No planned shift that day — enter the times of the shift that was to be worked",
+    sickCols: ["Sick DV", "Sick 33%", "Sick 45%", "Sick 55%", "Sick 90%"],
     employee: "Employee", totalHours: "Total hours", overtime: "Overtime", allCompany: "Everyone", summaryExcel: "Download summary for Excel", details: "Details per employee",
   },
 };
@@ -79,34 +82,10 @@ const hhmm = (iso: string) => iso.slice(11, 16);
 const kr = (c: number | null) => (c === null ? "—" : `${formatKr(c)} kr`);
 
 /** A shift being edited or added in an employee's card; edits go through the corrections API, sick leave through the absences API. */
-interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" | "sick" }
+interface ShiftEdit { uid: string; date: string; inTime: string; outTime: string; reason: string; replaces: string[]; mode: "edit" | "add" | "sick"; shiftId?: string | null }
+/** A shift in the plan for the day a sick shift is recorded on (schedule API). */
+interface PlannedLite { id: string; uid: string; startTime: string; endTime: string; source: "single" | "template" }
 
-const ABSENCE_ERRORS: Record<string, [string, string]> = {
-  overlaps_shift: ["Starfsmaðurinn er með skráða vakt á þessum tíma", "The employee has a recorded shift at that time"],
-  absence_overlaps: ["Veikindi eru þegar skráð á þessum tíma", "Sick leave is already recorded at that time"],
-  entitlement_exhausted: ["Veikindaréttur er fullnýttur", "The sick-leave entitlement is used up"],
-  too_long: ["Vakt getur ekki verið lengri en 16 klst", "A shift cannot exceed 16 hours"],
-  future_date: ["Dagsetningin er of langt fram í tímann", "The date is too far ahead"],
-  invalid_time: ["Settu inn upphaf og lok vaktar", "Enter the start and end of the shift"],
-  period_locked: ["Uppgjör tímabilsins er læst", "The period's payroll is locked"],
-  forbidden: ["Þú hefur ekki heimild fyrir þennan starfsmann", "You may not record for this employee"],
-};
-
-const CORRECTION_ERRORS: Record<string, [string, string]> = {
-  correction_overlaps: ["Vaktin skarast á við aðra stimplun sama dag", "The shift overlaps another punch that day"],
-  period_locked: ["Tímabilið er læst", "The period is locked"],
-  future_time: ["Tími í framtíðinni", "The time is in the future"],
-  too_old: ["Eldra en 62 dagar — ekki hægt að breyta hér", "Older than 62 days — cannot be changed here"],
-  staff_not_found: ["Starfsmaður fannst ekki eða er ekki samþykktur", "Employee not found or not approved"],
-  manager_required: ["Aðeins vaktstjóri eða ofar", "Manager or above only"],
-  time_required: ["Settu inn a.m.k. einn tíma", "Enter at least one time"],
-  invalid_time: ["Ógildur tími", "Invalid time"],
-  invalid_date: ["Ógild dagsetning", "Invalid date"],
-  replace_not_on_day: ["Vaktin er ekki lengur á þessum degi — endurhlaða síðuna", "The shift is no longer on that day — reload the page"],
-  replace_partial_shift: ["Veldu heila vakt", "Choose a whole shift"],
-  punches_changed_since_request: ["Stimplanir breyttust — endurhlaða og reyna aftur", "Punches changed — reload and retry"],
-  forbidden: ["Þú hefur ekki heimild til þessa", "You are not allowed to do this"],
-};
 const STATUS_COLOR = { complete: "var(--accent)", estimate: "#f0a500", blocked: "var(--danger)" };
 
 function currentPeriodKey(offset: number) {
@@ -209,6 +188,33 @@ export default function TimesheetsPage() {
     return <span style={e.nextDayBasis === "day" ? { color: "#f0a500" } : undefined}>{parts.join(" · ")}</span>;
   };
 
+  // The plan for the day a sick shift is recorded on: the sick shift is the shift that was
+  // to be worked, so its times come from the plan when there is one (and the record says so).
+  const [plan, setPlan] = useState<Record<string, PlannedLite[] | "loading" | null>>({});
+  const loadPlan = useCallback(async (uid: string, date: string) => {
+    if (!user) return;
+    const k = `${uid}|${date}`;
+    setPlan(m => ({ ...m, [k]: "loading" }));
+    try {
+      const tok = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/schedule?from=${date}&to=${date}`, { headers: { Authorization: `Bearer ${tok}` } });
+      const d = await res.json().catch(() => ({}));
+      const shifts: PlannedLite[] = res.ok ? ((d.shifts ?? []) as PlannedLite[]).filter(s => s.uid === uid) : [];
+      setPlan(m => ({ ...m, [k]: res.ok ? shifts : null }));
+      // One planned shift and nothing typed yet: that is the sick shift.
+      if (shifts.length === 1) setEdit(f => f && f.mode === "sick" && f.uid === uid && f.date === date && !f.inTime && !f.outTime ? { ...f, inTime: shifts[0].startTime, outTime: shifts[0].endTime, shiftId: shifts[0].id } : f);
+    } catch { setPlan(m => ({ ...m, [k]: null })); }
+  }, [user, slug]);
+  useEffect(() => {
+    if (edit?.mode === "sick" && /^\d{4}-\d{2}-\d{2}$/.test(edit.date) && plan[`${edit.uid}|${edit.date}`] === undefined) loadPlan(edit.uid, edit.date);
+  }, [edit, plan, loadPlan]);
+  /** The planned shift the editor's times still match, if any — only then is the sick day recorded against it. */
+  const plannedFor = (e: ShiftEdit): PlannedLite | null => {
+    const list = plan[`${e.uid}|${e.date}`];
+    if (!Array.isArray(list)) return null;
+    return list.find(s => s.id === e.shiftId && s.startTime === e.inTime && s.endTime === e.outTime) ?? null;
+  };
+
   const sendCorrection = async (uid: string, body: Record<string, unknown>) => {
     if (!user) return false;
     setEditBusy(true); setEditMsg(null);
@@ -247,7 +253,10 @@ export default function TimesheetsPage() {
     if (!edit) return;
     if (edit.mode === "sick") {
       if (!edit.inTime || !edit.outTime) { setEditMsg({ uid: edit.uid, ok: false, text: ABSENCE_ERRORS.invalid_time[lang === "is" ? 0 : 1] }); return; }
-      const body = { uid: edit.uid, date: edit.date, startTime: edit.inTime, endTime: edit.outTime, note: edit.reason };
+      const planned = plannedFor(edit);
+      const body = planned
+        ? { uid: edit.uid, shiftId: planned.id, note: edit.reason }
+        : { uid: edit.uid, date: edit.date, startTime: edit.inTime, endTime: edit.outTime, note: edit.reason };
       let r = await callAbsences(edit.uid, { method: "POST", body: JSON.stringify(body) }, ["entitlement_exhausted"]);
       if (!r.ok && r.error === "entitlement_exhausted") {
         // Past the employee's veikindaréttur: the manager decides, and the record says so.
@@ -375,7 +384,12 @@ export default function TimesheetsPage() {
               const cols: [string, keyof HoursSummary][] = [["DV", "day"], ["33%", "p33"], ["45%", "p45"], ["55%", "p55"]];
               if (company.p90 > 0) cols.push(["90%", "p90"]);
               if (company.overtime > 0) cols.push([t.overtime, "overtime"]);
-              if (company.sick > 0) cols.push([t.sick, "sick"]);
+              // Sick leave keeps the shift's premium split in its own columns, so the bookkeeper
+              // sees which premiums the sick shift carried, not one number of hours.
+              if (company.sick > 0) {
+                cols.push([t.sickCols[0], "sickDay"], [t.sickCols[1], "sick33"], [t.sickCols[2], "sick45"], [t.sickCols[3], "sick55"]);
+                if (company.sick90 > 0) cols.push([t.sickCols[4], "sick90"]);
+              }
               const showSk = isAdmin && Object.values(skTotals).some(v => v > 0);
               const span = cols.length + 4 + (showSk ? 1 : 0);
               const num = (n: number) => (n > 0.004 ? n.toFixed(2) : "");
@@ -402,6 +416,25 @@ export default function TimesheetsPage() {
                       <button className="btn btn--ghost btn--sm" disabled={editBusy} onClick={() => setEdit(null)}>{t.cancelT}</button>
                       <span className="text-muted" style={{ fontSize: "0.78rem" }}>{edit.mode === "sick" ? t.sickHint : t.editHint}</span>
                     </div>
+                    {edit.mode === "sick" && (() => {
+                      const list = plan[`${edit.uid}|${edit.date}`];
+                      const matched = plannedFor(edit);
+                      return (
+                        <div style={{ marginTop: 8, fontSize: "0.8rem", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <strong>{t.planShift}:</strong>
+                          {(list === undefined || list === "loading") && <span className="text-muted">…</span>}
+                          {Array.isArray(list) && list.length === 0 && <span className="text-muted">{t.noPlan}</span>}
+                          {Array.isArray(list) && list.map(s => (
+                            <span key={s.id} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                              <span style={{ fontFamily: "monospace" }}>{s.source === "template" ? "↻ " : ""}{s.startTime}–{s.endTime}</span>
+                              {matched?.id === s.id
+                                ? <span className="badge" style={{ color: "var(--accent)" }}>{t.fromPlan}</span>
+                                : <button type="button" className="btn btn--ghost btn--sm" onClick={() => setEdit(f => f && { ...f, inTime: s.startTime, outTime: s.endTime, shiftId: s.id })}>{t.usePlan}</button>}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                     {edit.mode === "sick" && (
                       <div style={{ marginTop: 8, fontSize: "0.8rem" }}>
                         <strong>{t.entitlement}:</strong> {entLine(ent[`${edit.uid}|${edit.date}`])}

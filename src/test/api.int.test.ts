@@ -20,6 +20,7 @@ import * as terms from "@/app/api/[slug]/terms/route";
 import * as bulkTerms from "@/app/api/[slug]/terms/bulk/route";
 import * as absences from "@/app/api/[slug]/absences/route";
 import * as entitlement from "@/app/api/[slug]/absences/entitlement/route";
+import * as attendance from "@/app/api/[slug]/attendance/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
@@ -692,6 +693,79 @@ describe("sick leave (veikindi) paid as if worked", () => {
     expect((await ent(staff.token, manager.uid, next)).status).toBe(403);
     expect((await ent(owner.token, manager.uid, next)).body.entitlement as Ent).toMatchObject({ ok: false, reason: "missing_employer_start_date", usedDays: 0 });
     expect((await ent(owner.token, staff.uid, "2026-13-01")).status).toBe(400);
+  });
+});
+
+describe("week overview: attendance, and sick leave recorded for the planned shift", () => {
+  type Sh = { uid: string; date: string; start: string; end: string; open: boolean; punchIds: string[] };
+  const att = (token: string, query: string) => call(attendance.GET, { slug: "alpha", path: "attendance", token, query });
+
+  it("attendance lists the clocked shifts of a date range, times only — own for staff, everyone's for a manager", async () => {
+    await seedPunch(A, staff.uid, "in", `${dayIn(2)}T20:00:00Z`); await seedPunch(A, staff.uid, "out", `${dayIn(3)}T03:30:00Z`);
+    await seedPunch(A, manager.uid, "in", `${dayIn(2)}T10:00:00Z`); await seedPunch(A, manager.uid, "out", `${dayIn(2)}T14:00:00Z`);
+    const mine = await att(staff.token, `from=${dayIn(0)}&to=${dayIn(6)}`);
+    expect(mine.status).toBe(200);
+    expect((mine.body.shifts as Sh[]).map((s) => [s.uid, s.date, s.start.slice(11, 16), s.end.slice(11, 16), s.open, s.punchIds.length])).toEqual([[staff.uid, dayIn(2), "20:00", "03:30", false, 2]]);
+    expect(JSON.stringify(mine.body)).not.toContain("Cents");
+    const all = await att(manager.token, `from=${dayIn(0)}&to=${dayIn(6)}`);
+    expect((all.body.shifts as Sh[]).map((s) => s.uid).sort()).toEqual([manager.uid, staff.uid].sort());
+    // A shift belongs to the day it started: the night shift is not on the next day.
+    expect((await att(manager.token, `from=${dayIn(3)}&to=${dayIn(3)}`)).body.shifts).toEqual([]);
+    expect((await att(manager.token, `from=${dayIn(0)}&to=2030-01-01`)).status).toBe(400);
+    expect((await att(outsider.token, `from=${dayIn(0)}&to=${dayIn(6)}`)).status).toBe(403);
+  });
+
+  it("sick leave for a planned shift takes the day and times from the plan, is priced by the shift's windows and keeps the split in the summary", async () => {
+    await seedTerms(A, staff.uid);
+    // A year of weekly shifts before the period, so the two-year employee's veikindaréttur covers two days.
+    const ref = Date.parse(`${dayIn(4)}T12:00:00Z`);
+    await Promise.all(Array.from({ length: 48 }, (_, i) => ref - (i + 3) * 7 * 86_400_000).flatMap((at) => [
+      seedPunch(A, staff.uid, "in", new Date(at).toISOString()), seedPunch(A, staff.uid, "out", new Date(at + 6 * 3_600_000).toISOString()),
+    ]));
+    // In the plan: a one-off night shift and a recurring early shift on the weekday after it.
+    const single = await call(schedule.POST, { slug: "alpha", method: "POST", token: manager.token, body: { uid: staff.uid, date: dayIn(4), startTime: "20:00", endTime: "03:00" } });
+    expect(single.status).toBe(200);
+    const dow = new Date(`${dayIn(5)}T00:00:00Z`).getUTCDay();
+    const tmpl = await call(templates.POST, { slug: "alpha", method: "POST", token: manager.token, body: { uid: staff.uid, daysOfWeek: [dow], startTime: "18:00", endTime: "23:00" } });
+    expect(tmpl.status).toBe(200);
+    const tmplShiftId = `tmpl_${tmpl.body.id}_${dayIn(5)}`;
+    const post = (token: string, body: Record<string, unknown>) => call(absences.POST, { slug: "alpha", method: "POST", token, body });
+
+    // Only the shift id counts; times the client might send along are ignored.
+    const r1 = await post(manager.token, { uid: staff.uid, shiftId: single.body.id, startTime: "09:00", endTime: "17:00", note: "Veik" });
+    expect(r1.status).toBe(200);
+    expect(r1.body).toMatchObject({ date: dayIn(4), startTime: "20:00", endTime: "03:00", shiftId: single.body.id, hours: 7 });
+    const r2 = await post(manager.token, { uid: staff.uid, shiftId: tmplShiftId });
+    expect(r2.status).toBe(200);
+    expect(r2.body).toMatchObject({ date: dayIn(5), startTime: "18:00", endTime: "23:00", shiftId: tmplShiftId, hours: 5 });
+
+    // Another employee's shift, an unknown shift, a bad id.
+    expect((await post(owner.token, { uid: manager.uid, shiftId: single.body.id })).body.error).toBe("shift_not_employee");
+    expect((await post(manager.token, { uid: staff.uid, shiftId: "nope" })).status).toBe(404);
+    expect((await post(manager.token, { uid: staff.uid, shiftId: 42 })).body.error).toBe("invalid_shift_id");
+
+    // Priced by the shift's windows: a night shift and an evening shift carry no day-pay hours.
+    type Line = { absence?: string | null; kind: string; durationMs: number };
+    const ts = await call(timesheets.GET, { slug: "alpha", path: "timesheets", token: admin.token, query: `period=${LAST}&uid=${staff.uid}` });
+    const sick = (ts.body.summaries as { lines: Line[] }[])[0].lines.filter((l) => l.absence === "sick");
+    expect(sick.reduce((h, l) => h + l.durationMs / 3_600_000, 0)).toBe(12);
+    expect(sick.filter((l) => l.kind === "day")).toEqual([]);
+
+    // The record and the attendance view say which planned shift the sick day stands in for.
+    const doc = await adminDb.collection("tv_companies").doc(A).collection("absences").doc(String(r1.body.id)).get();
+    expect(doc.data()!.shiftId).toBe(single.body.id);
+    const seen = await att(staff.token, `from=${dayIn(4)}&to=${dayIn(5)}`);
+    expect((seen.body.absences as { date: string; shiftId: string | null }[]).map((a) => [a.date, a.shiftId])).toEqual([[dayIn(4), single.body.id], [dayIn(5), tmplShiftId]]);
+
+    // The Excel summary keeps the sick hours' premium split in their own columns, apart from worked hours.
+    const csv = await call(timesheetExport.GET, { slug: "alpha", path: "timesheets/export", token: admin.token, query: `period=${LAST}&uid=${staff.uid}&view=summary` });
+    const lines = csv.text.replace(/^﻿/, "").split("\r\n");
+    const header = lines[0].split(";");
+    expect(header.slice(10, 16)).toEqual(["veikindi", "veikindi_dv", "veikindi_33", "veikindi_45", "veikindi_55", "veikindi_90"]);
+    const total = lines.find((l) => l.includes(";SAMTALS;"))!.split(";");
+    const col = (name: string) => Number(total[header.indexOf(name)].replace(",", "."));
+    expect([col("veikindi"), col("veikindi_dv"), col("dv") + col("alag_33") + col("alag_45") + col("alag_55"), col("samtals_klst")]).toEqual([12, 0, 0, 12]);
+    expect(col("veikindi_33") + col("veikindi_45") + col("veikindi_55") + col("veikindi_90")).toBe(12);
   });
 });
 

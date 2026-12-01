@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
+import WeekOverview from "./WeekOverview";
 
 type Lang = "is" | "en";
 const T = {
@@ -17,6 +18,7 @@ const T = {
     days: ["Sun", "Mán", "Þri", "Mið", "Fim", "Fös", "Lau"],
     recurring: "↻ Föst vakt", single: "• Stök vakt",
     totalCost: "Áætlaður kostnaður",
+    viewDays: "Dagar", viewWeek: "Vikuyfirlit",
   },
   en: {
     title: "Schedule", back: "← Back", loading: "Loading...",
@@ -28,6 +30,7 @@ const T = {
     days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     recurring: "↻ Recurring", single: "• One-off",
     totalCost: "Estimated cost",
+    viewDays: "Days", viewWeek: "Week overview",
   },
 };
 
@@ -154,6 +157,16 @@ export default function SchedulePage() {
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
+  // Days (cards per day, the plan) or the week overview (plan, clocked and sick per employee and day).
+  const [view, setViewState] = useState<"days" | "week">(() => {
+    try { return typeof window !== "undefined" && localStorage.getItem(`tv_schedule_view_${slug}`) === "week" ? "week" : "days"; } catch { return "days"; }
+  });
+  const setView = (v: "days" | "week") => { setViewState(v); try { localStorage.setItem(`tv_schedule_view_${slug}`, v); } catch { /* ignore */ } };
+  const editPlannedById = (shiftId: string) => {
+    const sh = shifts.find(x => x.id === shiftId);
+    const dayIndex = sh ? weekDays.findIndex(d => toYMD(d) === sh.date) : -1;
+    if (sh && dayIndex >= 0) openEdit(sh, dayIndex);
+  };
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
 
@@ -264,6 +277,14 @@ export default function SchedulePage() {
             <button onClick={() => setWeekStart(getWeekStart(new Date()))} style={{ background: "var(--bg-card)", border: "1px solid var(--border)", borderRadius: 7, padding: "5px 9px", cursor: "pointer", color: "var(--text-muted)", fontSize: "0.78rem" }}>{t.thisWeek}</button>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <div role="tablist" style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 7, overflow: "hidden" }}>
+              {(["days", "week"] as const).map(v => (
+                <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                  style={{ fontSize: "0.8rem", padding: "5px 11px", border: "none", background: view === v ? "var(--brand)" : "var(--bg-card)", color: view === v ? "#fff" : "var(--text-muted)", cursor: "pointer" }}>
+                  {v === "days" ? t.viewDays : t.viewWeek}
+                </button>
+              ))}
+            </div>
             {isManager && templates.length > 0 && (
               <button onClick={() => setShowTemplates(v => !v)} style={{ fontSize: "0.8rem", padding: "5px 11px", borderRadius: 7, border: "1px solid var(--border)", background: showTemplates ? "var(--brand)" : "var(--bg-card)", color: showTemplates ? "#fff" : "var(--text-muted)", cursor: "pointer" }}>
                 ↻ {t.templatesTitle} ({templates.length})
@@ -303,8 +324,14 @@ export default function SchedulePage() {
         </div>
       )}
 
+      {/* Week overview: plan, clocked and sick per employee and day */}
+      {view === "week" && (
+        <WeekOverview slug={slug} user={user} lang={lang} weekStart={toYMD(weekStart)} staff={staffList} planned={shifts} planLoading={loading}
+          isManager={isManager} colorOf={col} onEditPlanned={editPlannedById} />
+      )}
+
       {/* Schedule table */}
-      <div className="container" style={{ padding: "16px 24px" }}>
+      {view === "days" && <div className="container" style={{ padding: "16px 24px" }}>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 700 }}>
             <thead>
@@ -385,7 +412,7 @@ export default function SchedulePage() {
             })}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Add shift modal */}
       {modal && (

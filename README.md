@@ -58,13 +58,33 @@ stað þeirrar gömlu og fjarlæging merkir hana ógilda, svo eigandi sér allar
 breytingar. Samtalan á launatímabil birtist í tímaskýrslunni og fer til bókarans í
 sérstökum CSV-útflutningi (`docs/PAYROLL_EXPORT.md`). Læst tímabil er varið.
 
+## Vaktaplan og vikuyfirlit
+
+Vaktaplanið (`/[slug]/schedule`) hefur tvær sýnir. **Dagar** er planið sjálft: spjald á hverja vakt,
+stakar og fastar (sniðmát), sem vaktstjóri bætir við, breytir og eyðir. **Vikuyfirlit** sýnir vikuna
+eins og skipulagsyfirlit MyTimePlan: röð á hvern starfsmann, dálkur á hvern dag, og í hverjum reit
+stika yfir daginn (00:00 til 06:00 næsta morgun) með vaktinni í plani (ljós), því sem var stimplað
+(dökk) og veikindum (gul), auk talna fyrir plan/raun/veikindi. Rauð brún þýðir að vakt í plani var
+ekki stimpluð og engin veikindi skráð. Vaktstjóri+ smellir á dag og fær **Viðveru**-glugga: þar skráir
+hann veikindi fyrir vaktina í plani með einum hnappi, staðfestir vaktina eins og hún var plönuð (þegar
+stimpilklukka var ekki notuð), lagar eða bætir við stimpluðum tímum (leiðréttingaleiðin, beint fyrir
+þá sem eru undir honum, annars beiðni) og fellir niður veikindi. Rauntímarnir koma úr
+`GET /api/[slug]/attendance?from&to` (mest 62 dagar): tímar eingöngu, engin laun; starfsfólk sér
+sína eigin, vaktstjóri+ allra. Hreina líkanið er `src/lib/week-overview.ts`.
+
 ## Veikindi
 
-Veikindi eru skráð í tímaskýrslunni („+ Skrá veikindi“ á starfsmanni): dagsetning og vaktin sem
-átti að vinna. Launavélin verðleggur hana eins og unna vakt með sama álagi, merkir línurnar
-„Veikindi · …“ og heldur klukkustundunum aðskildum frá unnum tímum (engin vikuyfirvinna, engin
-hvíldarathugun). Vaktstjóri skráir fyrir þá sem eru undir honum, eigandi fyrir hvern sem er; ekki
-má skrá ofan á unna vakt eða önnur veikindi, og læst uppgjör breytist ekki. Niðurfelling merkir
+Veikindi eru skráð í tímaskýrslunni („+ Skrá veikindi“ á starfsmanni) eða í vikuyfirlitinu á
+vaktinni sjálfri. Veikindavaktin er **vaktin sem átti að vinna**: í vikuyfirlitinu sendir
+viðmótið `shiftId` vaktarinnar í plani og þjónninn les dag og tíma úr planinu (`resolveShift`), og
+í tímaskýrslunni fyllist skráningin sjálfkrafa úr plani dagsins ef vakt er þar (merkt „úr plani“,
+`shiftId` fer með). Vanti vakt í plan eru tímarnir slegnir inn. Launavélin verðleggur vaktina eins
+og unna vakt með sama álagi eftir tíma dags, merkir línurnar „Veikindi · …“ og heldur
+klukkustundunum aðskildum frá unnum tímum (engin vikuyfirvinna, engin hvíldarathugun). Samantektin
+og Excel-samantektin halda álagsskiptingu veikindanna í eigin dálkum (Veik. DV / 33% / 45% / 55%,
+`veikindi_dv` … `veikindi_90`), svo bókarinn sér hvaða álag veikindavaktin bar, ekki bara
+tímafjölda. Vaktstjóri skráir fyrir þá sem eru undir honum, eigandi fyrir hvern sem er; ekki má
+skrá ofan á unna vakt eða önnur veikindi, og læst uppgjör breytist ekki. Niðurfelling merkir
 færsluna ógilda en eyðir henni ekki. Allt fer í aðgerðaskrá (`absence.create`, `absence.void`).
 
 **Veikindaréttur** (gr. 8.1 kjarasamnings SA og Eflingar) er talinn í dögum í
@@ -89,7 +109,7 @@ atvinnurekanda eftir 5 ár (gr. 8.1.6), veikindum barna.
 | `superadmin` | Stofnar/sýslar með öll fyrirtæki (`/superadmin`). |
 | `owner`      | Fullur aðgangur að einu fyrirtæki: stillingar, starfsfólk, vaktir. |
 | `admin`      | Starfsmannaumsýsla (ekki owner/admin), ráðningarkjör, launavinnsla. |
-| `manager`    | Sér stöðu liðs, stýrir vaktaplani, samþykkir leiðréttingar/vaktaskipti og leiðréttir vaktir annarra beint (eigin vaktir fara í samþykkt). Sér ekki laun annarra. |
+| `manager`    | Sér stöðu liðs, stýrir vaktaplani, sér viðveru allra í vikuyfirlitinu (tímar, ekki laun), skráir veikindi, samþykkir leiðréttingar/vaktaskipti og leiðréttir vaktir annarra beint (eigin vaktir fara í samþykkt). Sér ekki laun annarra. |
 | `staff`      | Eigin stimpilklukka, vaktir, eigin tímaskýrsla og kjör. |
 
 Aðgangur ræðst **eingöngu** af `staff.role` og `status === "approved"` innan
