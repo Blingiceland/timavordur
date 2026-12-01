@@ -287,8 +287,12 @@ function TimesheetMock() {
 function SwapsMock() {
   return (
     <WindowFrame url="staff.dillon.is">
-      <div style={{ ...label, marginBottom: 10 }}>Vaktaskipti</div>
+      <div style={{ ...label, marginBottom: 10 }}>Lausar vaktir og vaktaskipti</div>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 11px", border: "1px dashed var(--brand)", background: "var(--brand-glow)", borderRadius: 8 }}>
+          <span style={{ fontSize: "0.78rem" }}>✨ <strong>Laus vakt</strong> lau 6. · 20–04 · Bar</span>
+          <span style={{ ...pill, background: "var(--brand)", color: "#fff" }}>Grípa</span>
+        </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 11px", background: "var(--bg-surface)", borderRadius: 8 }}>
           <span style={{ fontSize: "0.78rem" }}><strong>Jón</strong> býður: Fös 27. · 11–18</span>
           <span style={{ ...pill, background: "var(--brand)", color: "#fff" }}>Taka</span>

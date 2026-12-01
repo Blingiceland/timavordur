@@ -20,6 +20,8 @@ const T = {
     recurring: "↻ Föst vakt", single: "• Stök vakt",
     totalCost: "Áætlaður kostnaður",
     viewDays: "Dagar", viewWeek: "Vikuyfirlit",
+    openShift: "Laus vakt", openOption: "— Laus vakt (enginn skráður) —", claim: "Grípa", openHint: "Starfsfólk fær ýtiskilaboð og sá fyrsti sem grípur fær vaktina.",
+    claimFailed: "Tókst ekki að grípa vaktina", claimErrors: { shift_taken: "Einhver annar var á undan.", shift_started: "Vaktin er byrjuð.", overlaps_own_shift: "Þú ert þegar á vakt á þessum tíma.", short_rest: "Of stutt hvíld að eða frá annarri vakt þinni (undir 11 klst)." } as Record<string, string>,
   },
   en: {
     title: "Schedule", back: "← Back", loading: "Loading...",
@@ -32,6 +34,8 @@ const T = {
     recurring: "↻ Recurring", single: "• One-off",
     totalCost: "Estimated cost",
     viewDays: "Days", viewWeek: "Week overview",
+    openShift: "Open shift", openOption: "— Open shift (nobody yet) —", claim: "Take it", openHint: "Staff get a push message; the first to take it gets the shift.",
+    claimFailed: "Could not take the shift", claimErrors: { shift_taken: "Somebody else got there first.", shift_started: "The shift has started.", overlaps_own_shift: "You already have a shift at that time.", short_rest: "Too little rest to or from another shift of yours (under 11 h)." } as Record<string, string>,
   },
 };
 
@@ -153,7 +157,7 @@ export default function SchedulePage() {
   const openEdit = (sh: Shift, dayIndex: number) => {
     if (sh.source !== "single") return;
     setModal({ dayIndex, date: sh.date, editId: sh.id });
-    setMUid(sh.uid); setMFrom(sh.startTime); setMTo(sh.endTime); setMNote(sh.notes || ""); setMType("single");
+    setMUid(sh.uid || "__open__"); setMFrom(sh.startTime); setMTo(sh.endTime); setMNote(sh.notes || ""); setMType("single");
   };
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -219,16 +223,31 @@ export default function SchedulePage() {
       const day = weekDays[modal.dayIndex];
       const dow = day.getUTCDay();
       let res: Response;
+      // "__open__" = a shift with nobody on it that staff may take (laus vakt); one-off only.
+      const who = mUid === "__open__" ? { open: true } : { uid: mUid };
       if (modal.editId) {
-        res = await fetch(`/api/${slug}/schedule`, { method: "PATCH", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ shiftId: modal.editId, uid: mUid, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
-      } else if (mType === "recurring") {
+        res = await fetch(`/api/${slug}/schedule`, { method: "PATCH", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ shiftId: modal.editId, ...who, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
+      } else if (mType === "recurring" && mUid !== "__open__") {
         res = await fetch(`/api/${slug}/shift-templates`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ uid: mUid, daysOfWeek: [dow], startTime: mFrom, endTime: normalizeTime(mTo), label: mNote }) });
       } else {
-        res = await fetch(`/api/${slug}/schedule`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ uid: mUid, date: modal.date, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
+        res = await fetch(`/api/${slug}/schedule`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...who, date: modal.date, startTime: mFrom, endTime: normalizeTime(mTo), notes: mNote }) });
       }
       if (!res.ok) { const d = await res.json().catch(() => ({})); alert(`${lang === "is" ? "Vistun mistókst" : "Save failed"}: ${d.error || res.status}`); return; }
       closeModal(); reload();
     } catch { alert(lang === "is" ? "Netvilla — ekki vistað" : "Network error — not saved"); } finally { setSaving(false); }
+  };
+
+  // Staff: take an open shift. First come, first served; the server checks overlap and rest.
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const claimShift = async (sh: Shift) => {
+    if (!user || !confirm(`${t.claim}: ${fmtHeader(new Date(sh.date + "T00:00:00Z"), lang)} ${sh.startTime}–${sh.endTime}?`)) return;
+    setClaimingId(sh.id);
+    try {
+      const tok = await user.getIdToken();
+      const res = await fetch(`/api/${slug}/schedule/claim`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ shiftId: sh.id }) });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); alert(`${t.claimFailed}: ${t.claimErrors[d.error as string] ?? d.error ?? res.status}`); }
+      reload();
+    } catch { alert(lang === "is" ? "Netvilla" : "Network error"); } finally { setClaimingId(null); }
   };
 
   const deleteShift = async (sh: Shift) => {
@@ -332,7 +351,7 @@ export default function SchedulePage() {
 
       {/* Week overview: plan, clocked and sick per employee and day */}
       {view === "week" && (
-        <WeekOverview slug={slug} user={user} lang={lang} weekStart={toYMD(weekStart)} staff={staffList} planned={shifts} planLoading={loading}
+        <WeekOverview slug={slug} user={user} lang={lang} weekStart={toYMD(weekStart)} staff={staffList} planned={shifts.filter(s => s.uid)} planLoading={loading}
           isManager={isManager} colorOf={col} onEditPlanned={editPlannedById} />
       )}
 
@@ -368,19 +387,25 @@ export default function SchedulePage() {
                           <div style={{ height: 36, background: "var(--bg-surface)", borderRadius: 6, animation: "pulse 1.5s infinite" }} />
                         ) : (
                           dayShifts.map(sh => {
-                            const c = col(sh.uid);
+                            const isOpen = !sh.uid;
+                            const c = isOpen ? { bg: "var(--brand-glow)", border: "var(--brand)", text: "var(--brand-light)" } : col(sh.uid);
                             return (
                               <div key={sh.id} onClick={() => isManager && openEdit(sh, dayIndex)} role={isManager && sh.source === "single" ? "button" : undefined}
                                 title={isManager ? (sh.source === "single" ? t.editShift : t.fixedHint) : undefined}
-                                style={{ position: "relative", padding: "5px 8px", background: c.bg, border: `1px solid ${c.border}`, borderRadius: 7, opacity: deletingId === sh.id ? 0.4 : 1, cursor: isManager && sh.source === "single" ? "pointer" : "default" }}>
+                                style={{ position: "relative", padding: "5px 8px", background: c.bg, border: `1px ${isOpen ? "dashed" : "solid"} ${c.border}`, borderRadius: 7, opacity: deletingId === sh.id ? 0.4 : 1, cursor: isManager && sh.source === "single" ? "pointer" : "default" }}>
                                 <div style={{ fontSize: "0.8rem", fontWeight: 700, color: c.text, lineHeight: 1.2 }}>
                                   {sh.source === "template" && <span style={{ opacity: 0.65, marginRight: 2 }}>↻</span>}
-                                  {sh.name}
+                                  {isOpen ? `✨ ${t.openShift}` : sh.name}
                                 </div>
                                 <div style={{ fontSize: "0.75rem", fontFamily: "monospace", color: "var(--text-secondary)", marginTop: 1 }}>
                                   {sh.startTime}–{sh.endTime}
                                 </div>
                                 {sh.notes && <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", fontStyle: "italic" }}>{sh.notes}</div>}
+                                {isOpen && !isManager && (
+                                  <button onClick={e => { e.stopPropagation(); claimShift(sh); }} disabled={claimingId !== null} className="btn btn--primary btn--sm" style={{ marginTop: 5, width: "100%", justifyContent: "center", padding: "4px 8px" }}>
+                                    {claimingId === sh.id ? "…" : t.claim}
+                                  </button>
+                                )}
                                 {isManager && (
                                   <button onClick={e => { e.stopPropagation(); deleteShift(sh); }}
                                     style={{ position: "absolute", top: 3, right: 4, background: "transparent", border: "none", cursor: "pointer", color: c.border, opacity: 0.5, fontSize: "0.75rem", lineHeight: 1, padding: "0 2px" }}
@@ -412,7 +437,8 @@ export default function SchedulePage() {
         {/* Legend */}
         {!loading && shifts.length > 0 && (
           <div style={{ marginTop: 12, display: "flex", gap: 12, flexWrap: "wrap", fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            {[...new Set(shifts.map(s => s.uid))].map(uid => {
+            {shifts.some(s => !s.uid) && <span style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: "var(--brand-glow)", border: "1.5px dashed var(--brand)", display: "inline-block" }} />{t.openShift}</span>}
+            {[...new Set(shifts.map(s => s.uid).filter(Boolean))].map(uid => {
               const s = shifts.find(x => x.uid === uid); const c = col(uid);
               return <span key={uid} style={{ display: "flex", alignItems: "center", gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c.bg, border: `1.5px solid ${c.border}`, display: "inline-block" }} />{s?.name}</span>;
             })}
@@ -433,7 +459,9 @@ export default function SchedulePage() {
               <label className="form-label">{t.employee}</label>
               <select className="form-input" value={mUid} onChange={e => setMUid(e.target.value)}>
                 {staffList.map(s => <option key={s.uid} value={s.uid}>{s.name}</option>)}
+                <option value="__open__">{t.openOption}</option>
               </select>
+              {mUid === "__open__" && <div className="text-muted" style={{ fontSize: "0.75rem", marginTop: 6 }}>✨ {t.openHint}</div>}
             </div>
 
             {/* Time */}
@@ -455,7 +483,7 @@ export default function SchedulePage() {
             </div>
 
             {/* Shift type (not when editing: a one-off stays a one-off) */}
-            {!modal.editId && <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+            {!modal.editId && mUid !== "__open__" && <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
               {(["single", "recurring"] as const).map(type => (
                 <button key={type} onClick={() => setMType(type)}
                   style={{ flex: 1, padding: "9px 6px", borderRadius: 8, border: `2px solid ${mType === type ? "var(--brand)" : "var(--border)"}`, background: mType === type ? "rgba(108,99,255,0.08)" : "transparent", cursor: "pointer", fontSize: "0.78rem", color: mType === type ? "var(--brand)" : "var(--text-secondary)", fontWeight: mType === type ? 600 : 400, transition: "all 0.15s" }}>

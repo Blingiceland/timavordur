@@ -24,6 +24,8 @@ export interface PlanCostView {
   actual: CostSummary;
   /** People with planned shifts or work in the range but no priceable terms. */
   unpricedPeople: string[];
+  /** Open shifts (nobody on them yet) in the range — not priced, nobody's terms to price with. */
+  openShifts: number;
 }
 
 export async function planCostRange(company: Company, from: string, to: string, now = Date.now()): Promise<PlanCostView> {
@@ -44,7 +46,8 @@ export async function planCostRange(company: Company, from: string, to: string, 
   const nameOf = (uid: string, fallback = "") => staff.get(uid)?.name || fallback || uid;
   const unpriced = new Set<string>();
 
-  const planned: CostItem[] = shifts.map((s) => {
+  const openShifts = shifts.filter((s) => !s.uid).length;
+  const planned: CostItem[] = shifts.filter((s) => s.uid).map((s) => {
     const e = estimateShift(s, termsOf(s.uid), businessType);
     if (e.grossCents === null) unpriced.add(nameOf(s.uid, s.name));
     return { date: s.date, uid: s.uid, name: nameOf(s.uid, s.name), hours: e.hours, grossCents: e.grossCents, costCents: e.costCents };
@@ -73,5 +76,6 @@ export async function planCostRange(company: Company, from: string, to: string, 
     planned: summarizeCost(planned, dates),
     actual: summarizeCost(actual, dates),
     unpricedPeople: [...unpriced].sort((a, b) => a.localeCompare(b, "is")),
+    openShifts,
   };
 }
