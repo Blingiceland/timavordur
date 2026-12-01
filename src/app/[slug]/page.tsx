@@ -17,6 +17,8 @@ import { StaffFormFields } from "./_portal/StaffFormFields";
 import { DataControls } from "./_portal/DataControls";
 import { CompleteProfile } from "./_portal/CompleteProfile";
 import { Reminders } from "./_portal/Reminders";
+import { MyPay } from "./_portal/MyPay";
+import { formatKr } from "@/lib/payroll/money";
 import { OnboardingCard, type OnboardingState } from "./_portal/Onboarding";
 
 const SK_ERR: Record<string, [string, string]> = {
@@ -907,13 +909,21 @@ export default function CompanyPortal() {
                     return (
                       <div key={sh.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "9px 14px", background: "var(--bg-surface)", borderRadius: "var(--radius-md)" }}>
                         <span style={{ fontSize: "0.9rem", fontWeight: 500, textTransform: "capitalize" }}>{label}</span>
-                        <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)", fontFamily: "monospace" }}>{sh.startTime}–{sh.endTime}{nextDay ? " (+1)" : ""}{sh.notes ? ` · ${sh.notes}` : ""}</span>
+                        <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)", fontFamily: "monospace", textAlign: "right" }}>
+                          {sh.startTime}–{sh.endTime}{nextDay ? " (+1)" : ""}{sh.notes ? ` · ${sh.notes}` : ""}
+                          {sh.estimate && sh.estimate.grossCents !== null && (
+                            <span style={{ display: "block", fontSize: "0.78rem", color: "var(--accent)" }} title={lang === "is" ? "Áætluð laun fyrir skatt" : "Estimated pay before tax"}>
+                              {sh.estimate.hours.toFixed(1)} {lang === "is" ? "klst" : "h"} · ≈ {formatKr(sh.estimate.grossCents)} kr
+                            </span>
+                          )}
+                        </span>
                       </div>
                     );
                   })}
                 </div>
               </div>
             )}
+            {!mustComplete && <MyPay user={user} slug={slug} lang={lang === "en" ? "en" : "is"} refreshKey={`${portal.periodKey}-${portal.isPunchedIn}-${portal.periodHours}`} />}
             {!mustComplete && <Reminders user={user} slug={slug} lang={lang === "en" ? "en" : "is"} role={portal.role ?? "staff"} />}
             {!mustComplete && (
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>

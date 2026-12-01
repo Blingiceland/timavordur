@@ -190,6 +190,23 @@ hver staður hefur eigið manifest (`/api/[slug]/manifest`) svo „Dillon“ fer
 opnast beint á gáttinni. Þjónustuvirkinn er `public/sw.js` (aðeins tilkynningar, engin
 skyndiminnun enn); táknmyndirnar í `public/icons` eru búnar til með `node scripts/make-icons.mjs`.
 
+## Launin mín (laun í beinni)
+
+Hver starfsmaður sér sín eigin laun um leið og þau verða til. Spjaldið „Launin mín“ á
+klukkuflipanum sýnir brúttólaun tímabilsins til þessa (fyrir skatt), reiknuð með sömu vél og
+launauppgjörið úr stimplunum, veikindum og kjörum viðkomandi; hvað vaktirnar sem eftir eru í
+planinu bæta við („Með 4 vöktunum sem eftir eru í planinu: um 412.000 kr“); og sundurliðun í
+launaseðilslínur — dagvinna, 33/45/55/90% álag, yfirvinna, veikindi, mánaðarlaun, leiðréttingar —
+með tímum og krónum, orlofið sér fyrir neðan („greitt sér“). Vandamál úr vélinni birtast á
+mannamáli (`ISSUE_TEXT` í `src/lib/payroll/pay-summary.ts`), t.d. „Kjörin þín hafa ekki verið
+skráð — talaðu við vaktstjóra“, og þá er talan „—“. Hver vakt í „Mínar vaktir“ sýnir áætlaða
+tíma og krónur (áætlunin kemur með vaktaplaninu, `estimate` á eigin vöktum).
+
+Endapunkturinn `GET /api/[slug]/pay/me?period=YYYY-MM` skilar **aðeins launum þess sem spyr**
+(engin `uid`-breyta) og aldrei kostnaðartölum vinnuveitanda (lífeyrismótframlag, tryggingagjald).
+Læst tímabil kemur úr læsta uppgjörinu. Hrein samantekt í `src/lib/payroll/pay-summary.ts`
+(`payRows`, `projectPay`, `orlofBpOf`, `issueText`).
+
 ## Uppsetning (þróun)
 
 1. **Umhverfisbreytur** — afritaðu `.env.example` í `.env.local` og fylltu út
