@@ -155,6 +155,41 @@ miðnætti. Bil sem er að hámarki 4 klst á milli tveggja hluta telst hlé inn
 kveikir ekki á viðvöruninni „Hvíld undir 11 klst“ (`BREAK_MAX_HOURS`). Aðgerðaskrá:
 `punch.correction.split`.
 
+## Áminningar
+
+Þrjár áminningar, sendar sem ýtiskilaboð (web push) í síma eða tölvu og að vali líka í
+tölvupóst. Reglan er hrein í `src/lib/reminders.ts`, bakvinnslan í
+`src/lib/server/reminder-service.ts`:
+
+- **Fyrir vakt** — 10 mínútum áður en vakt í plani byrjar og viðkomandi hefur ekki stimplað inn
+  (nein stimplun innan 3 klst fyrir vaktbyrjun telst innstimplun). Fer til starfsmannsins.
+- **Ekki mætt** — korteri eftir áætlaða vaktbyrjun án innstimplunar. Fer til vaktstjóra, stjórnenda
+  og eiganda staðarins (ekki til viðkomandi sjálfs). Eldri en 90 mínútur er aldrei send.
+- **Gleymd útstimplun** — hálftíma eftir áætluð vaktlok ef vaktin er enn opin, eða eftir 12 klst
+  opna vakt sé engin vakt í plani. Fer til starfsmannsins.
+
+Veikindaskráð vakt fær enga áminningu. Innstimplun á systurstað í samstæðunni (Dillon/Pablo)
+telst innstimplun. Hver áminning er send einu sinni: bakvinnslan „helgar sér“ auðkenni hennar
+(`reminders/{id}` undir fyrirtækinu, t.d. `start_<vaktId>`) áður en hún sendir, svo tvær keyrslur
+í einu eða sein keyrsla tvísenda aldrei. Skjölin bera `expiresAt` (30 dagar) — setjið TTL-stefnu
+á það svið í Firebase Console.
+
+**Uppsetning.** Umhverfisbreytur `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`
+(lyklapar: `node -e "console.log(require('web-push').generateVAPIDKeys())"`) og `CRON_SECRET`.
+Bakvinnslan er `GET /api/cron/reminders` með `Authorization: Bearer <CRON_SECRET>`; `vercel.json`
+lætur Vercel Cron kalla á hana á 5 mínútna fresti (krefst Pro-áskriftar — Hobby leyfir aðeins
+dagleg cron-störf; hvaða annar tímastillir sem er getur kallað með sama haus). Án lyklanna sýnir
+spjaldið „ekki sett upp“ og ekkert er sent.
+
+**Notandinn.** Spjaldið „Áminningar“ á klukkuflipanum: „Kveikja á áminningum í þessu tæki“ biður
+um leyfi og skráir áskrift þessa vafra (`POST /api/[slug]/push`, geymd í `tv_pushSubscriptions`
+á uid, óháð fyrirtæki). Hver og einn stjórnar aðeins sínum áskriftum og sínum stillingum
+(`reminders: { push, email }` á starfsmannaskjalinu, sjálfgefið push á og póstur af). Á iPhone
+virka ýtiskilaboð aðeins þegar appið er á heimaskjánum (Deila → Bæta við heimaskjá, iOS 16.4+);
+hver staður hefur eigið manifest (`/api/[slug]/manifest`) svo „Dillon“ fer á heimaskjáinn og
+opnast beint á gáttinni. Þjónustuvirkinn er `public/sw.js` (aðeins tilkynningar, engin
+skyndiminnun enn); táknmyndirnar í `public/icons` eru búnar til með `node scripts/make-icons.mjs`.
+
 ## Uppsetning (þróun)
 
 1. **Umhverfisbreytur** — afritaðu `.env.example` í `.env.local` og fylltu út

@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: __dirname,
   },
+  async headers() {
+    // The service worker must never be served stale: a cached old worker would
+    // keep showing push messages the old way after a deploy.
+    return [{ source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] }];
+  },
   async rewrites() {
     // beforeFiles: runs BEFORE filesystem routes, so it overrides the existing "/"
     // landing route for this host (a plain-array rewrite is "afterFiles" and would

@@ -16,6 +16,7 @@ import {
 import { StaffFormFields } from "./_portal/StaffFormFields";
 import { DataControls } from "./_portal/DataControls";
 import { CompleteProfile } from "./_portal/CompleteProfile";
+import { Reminders } from "./_portal/Reminders";
 import { OnboardingCard, type OnboardingState } from "./_portal/Onboarding";
 
 const SK_ERR: Record<string, [string, string]> = {
@@ -913,6 +914,7 @@ export default function CompanyPortal() {
                 </div>
               </div>
             )}
+            {!mustComplete && <Reminders user={user} slug={slug} lang={lang === "en" ? "en" : "is"} role={portal.role ?? "staff"} />}
             {!mustComplete && (
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
                 <a href={`/${slug}/timesheets`} className="btn btn--secondary btn--sm">📊 {lang === "is" ? "Tímaskýrslur" : "Timesheets"}</a>

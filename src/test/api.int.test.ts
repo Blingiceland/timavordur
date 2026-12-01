@@ -22,7 +22,12 @@ import * as absences from "@/app/api/[slug]/absences/route";
 import * as entitlement from "@/app/api/[slug]/absences/entitlement/route";
 import * as attendance from "@/app/api/[slug]/attendance/route";
 import * as splitRoute from "@/app/api/[slug]/corrections/split/route";
+import * as pushRoute from "@/app/api/[slug]/push/route";
+import * as cronRoute from "@/app/api/cron/reminders/route";
 import * as superCompany from "@/app/api/superadmin/company/route";
+import { NextRequest } from "next/server";
+import { Timestamp } from "firebase-admin/firestore";
+import { runReminderTick } from "@/lib/server/reminder-service";
 import { periodContaining, periodFromKey, shiftPeriodKey } from "@/lib/payroll/punches";
 import { call, exchangeCustomToken, googleUser, key, resetEmulator, seedCompany, seedPunch, seedStaff, seedTerms } from "./emulator";
 
@@ -1073,5 +1078,133 @@ describe("PIN by e-mail on approval", () => {
     const { pin } = await mailedPin("solla@x.is");
     expect((await call(login.POST, { slug: "dillon", method: "POST", body: { username: "solla", password: pin } })).status).toBe(200);
     expect((await call(portal.PUT, { slug: "dillon", method: "PUT", token: boss.token, body: { username: "simple", password: "1234" } })).body.error).toBe("pin_too_simple");
+  });
+});
+
+describe("áminningar: push subscriptions and the reminder job", () => {
+  const T = (s: string) => Date.parse(s);
+  const sub = (n: number) => ({ endpoint: `https://push.example.test/sub/${n}`, keys: { p256dh: "BExampleKeyExampleKeyExampleKey_12345678", auth: "authKeyExample0123" } });
+  const pushed = async () => (await adminDb.collection("tv_test_push").get()).docs.map((d) => d.data()).sort((a, b) => String(a.tag).localeCompare(String(b.tag)));
+  const setState = (companyId: string, uid: string, iso: string, open: boolean) =>
+    adminDb.doc(`tv_companies/${companyId}/punchState/${uid}`).set({ open, lastPunchId: "x", lastAt: Timestamp.fromDate(new Date(iso)), openSince: open ? Timestamp.fromDate(new Date(iso)) : null });
+  // A Thursday evening shift 19:00–03:00, far from the real clock so the tests are stable.
+  const DAY = "2026-12-10";
+  async function seedShift(uid: string, name: string, startTime = "19:00", endTime = "03:00") {
+    const ref = await adminDb.collection("tv_companies").doc(A).collection("shifts").add({ uid, name, date: DAY, startTime, endTime, status: "scheduled", source: "single", createdAt: new Date().toISOString() });
+    return ref.id;
+  }
+
+  it("a person registers this browser's subscription, counts their devices and only they can remove it", async () => {
+    const g0 = await call(pushRoute.GET, { slug: "alpha", path: "push", token: staff.token });
+    expect(g0.status).toBe(200);
+    expect(g0.body).toMatchObject({ configured: true, devices: 0, prefs: { push: true, email: false }, email: "staff@a.is" });
+    expect(typeof g0.body.publicKey).toBe("string");
+    for (const bad of [undefined, { endpoint: "http://insecure.test/x", keys: sub(1).keys }, { endpoint: sub(1).endpoint }, { endpoint: sub(1).endpoint, keys: { p256dh: "x", auth: "y" } }]) {
+      const r = await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: bad } });
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+      expect(r.body.error).toBe("invalid_subscription");
+    }
+    expect((await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } })).body).toMatchObject({ ok: true, devices: 1 });
+    // The same browser again replaces its record; a second device adds one.
+    expect((await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } })).body.devices).toBe(1);
+    expect((await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(2) } })).body.devices).toBe(2);
+    // Not the manager's to remove.
+    expect((await call(pushRoute.DELETE, { slug: "alpha", path: "push", method: "DELETE", token: manager.token, body: { endpoint: sub(1).endpoint } })).body).toMatchObject({ removed: false, devices: 0 });
+    expect((await call(pushRoute.DELETE, { slug: "alpha", path: "push", method: "DELETE", token: staff.token, body: { endpoint: sub(1).endpoint } })).body).toMatchObject({ removed: true, devices: 1 });
+    // Preferences live on the staff doc of this company.
+    expect((await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: staff.token, body: { email: true } })).body.prefs).toEqual({ push: true, email: true });
+    expect((await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: staff.token, body: { push: false } })).body.prefs).toEqual({ push: false, email: true });
+    expect((await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: staff.token, body: { foo: 1 } })).status).toBe(400);
+    expect((await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: staff.token, body: { push: "yes" } })).status).toBe(400);
+    expect((await adminDb.doc(`tv_companies/${A}/staff/${staff.uid}`).get()).data()!.reminders).toEqual({ push: false, email: true });
+    expect((await call(pushRoute.GET, { slug: "alpha", path: "push", token: outsider.token })).status).toBe(403);
+  });
+
+  it("the job refuses without its secret", async () => {
+    const prev = process.env.CRON_SECRET;
+    try {
+      delete process.env.CRON_SECRET;
+      expect((await cronRoute.GET(new NextRequest("http://localhost/api/cron/reminders"))).status).toBe(503);
+      process.env.CRON_SECRET = "test-secret";
+      expect((await cronRoute.GET(new NextRequest("http://localhost/api/cron/reminders"))).status).toBe(401);
+      expect((await cronRoute.GET(new NextRequest("http://localhost/api/cron/reminders", { headers: { Authorization: "Bearer wrong" } }))).status).toBe(401);
+      const ok = await cronRoute.GET(new NextRequest("http://localhost/api/cron/reminders", { headers: { Authorization: "Bearer test-secret" } }));
+      expect(ok.status).toBe(200);
+      const body = await ok.json();
+      expect(body.companies).toBeGreaterThanOrEqual(2);
+      expect(body.sent).toEqual({ shift_start: 0, no_show: 0, forgot_out: 0 });
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = prev;
+    }
+  });
+
+  it("sends each reminder once: before the shift to the person, no-show to the managers, forgotten punch-out to the person", async () => {
+    await seedStaff(A, staff.uid, { role: "staff", email: "staff@a.is", authType: "google", name: "Stína" });
+    const shiftId = await seedShift(staff.uid, "Stína");
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } });
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: manager.token, body: { subscription: sub(2) } });
+
+    // Too early: nothing.
+    expect((await runReminderTick(T(`${DAY}T18:40:00Z`))).due).toBe(0);
+    // 18:55 — the pre-shift reminder, to Stína's device only.
+    const s1 = await runReminderTick(T(`${DAY}T18:55:00Z`));
+    expect(s1.sent).toEqual({ shift_start: 1, no_show: 0, forgot_out: 0 });
+    expect(s1.push).toBe(1);
+    let p = await pushed();
+    expect(p.map((x) => [x.uid, x.tag, x.url])).toEqual([[staff.uid, `start_${shiftId}`, "/alpha"]]);
+    expect(p[0].body).toContain("19:00");
+    expect((await adminDb.doc(`tv_companies/${A}/reminders/start_${shiftId}`).get()).exists).toBe(true);
+    // The same minute again (an overlapping or repeated tick): claimed already, nothing new.
+    const s1b = await runReminderTick(T(`${DAY}T18:57:00Z`));
+    expect([s1b.skipped, s1b.push]).toEqual([1, 0]);
+    expect((await pushed()).length).toBe(1);
+
+    // 19:16 — still nobody clocked in: the managers hear, Stína does not.
+    const s2 = await runReminderTick(T(`${DAY}T19:16:00Z`));
+    expect(s2.sent).toEqual({ shift_start: 0, no_show: 1, forgot_out: 0 });
+    p = await pushed();
+    expect(p.map((x) => [x.uid, x.tag])).toEqual([[manager.uid, `noshow_${shiftId}`], [staff.uid, `start_${shiftId}`]]);
+    expect(p[0].title).toContain("Stína");
+    const claim = (await adminDb.doc(`tv_companies/${A}/reminders/noshow_${shiftId}`).get()).data()!;
+    expect(claim.recipients.sort()).toEqual([admin.uid, manager.uid, owner.uid].sort());
+
+    // Stína clocks in at 19:20 and forgets to clock out: 03:31 next morning.
+    await setState(A, staff.uid, `${DAY}T19:20:00Z`, true);
+    expect((await runReminderTick(T("2026-12-11T03:29:00Z"))).due).toBe(0);
+    const s3 = await runReminderTick(T("2026-12-11T03:31:00Z"));
+    expect(s3.sent).toEqual({ shift_start: 0, no_show: 0, forgot_out: 1 });
+    p = await pushed();
+    const out = p.find((x) => String(x.tag).startsWith("out_"))!;
+    expect([out.uid, out.body.includes("03:00")]).toEqual([staff.uid, true]);
+    expect((await runReminderTick(T("2026-12-11T04:00:00Z"))).skipped).toBe(1);
+  });
+
+  it("skips the sick, the already clocked in (also at a sister company) and those who turned push off; e-mail when chosen", async () => {
+    await seedStaff(A, staff.uid, { role: "staff", email: "staff@a.is", authType: "google", name: "Stína" });
+    const sick = await googleUser("sick@a.is");
+    const sister = await googleUser("sister@a.is");
+    const quiet = await googleUser("quiet@a.is");
+    for (const u of [sick, sister, quiet]) await seedStaff(A, u.uid, { role: "staff", email: u.uid + "@a.is", authType: "google", name: u.uid });
+    const ids = { staff: await seedShift(staff.uid, "Stína"), sick: await seedShift(sick.uid, "sick"), sister: await seedShift(sister.uid, "sister"), quiet: await seedShift(quiet.uid, "quiet") };
+    // Sick for the planned shift (recorded from the plan).
+    expect((await call(absences.POST, { slug: "alpha", path: "absences", method: "POST", token: owner.token, body: { uid: sick.uid, shiftId: ids.sick } })).status).toBe(200);
+    // Clocked in at a sister company of the same group at 18:50.
+    await seedCompany("compC", "gamma", { groupId: A });
+    await seedStaff("compC", sister.uid, { role: "staff", authType: "google" });
+    await setState("compC", sister.uid, `${DAY}T18:50:00Z`, true);
+    // Push off, but e-mail on, for the quiet one; Stína wants e-mail too.
+    await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: quiet.token, body: { push: false, email: true } });
+    await call(pushRoute.PATCH, { slug: "alpha", path: "push", method: "PATCH", token: staff.token, body: { email: true } });
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: staff.token, body: { subscription: sub(1) } });
+    await call(pushRoute.POST, { slug: "alpha", path: "push", method: "POST", token: quiet.token, body: { subscription: sub(3) } });
+
+    const s = await runReminderTick(T(`${DAY}T18:55:00Z`));
+    expect(s.sent).toEqual({ shift_start: 2, no_show: 0, forgot_out: 0 }); // Stína and quiet; not sick, not sister
+    expect([s.push, s.mail]).toEqual([1, 2]);
+    expect((await pushed()).map((x) => x.uid)).toEqual([staff.uid]);
+    const mails = (await adminDb.collection("tv_test_mail").get()).docs.map((d) => d.data().to).sort();
+    expect(mails).toEqual([quiet.uid + "@a.is", "staff@a.is"]);
+    const claimed = (await adminDb.collection(`tv_companies/${A}/reminders`).get()).docs.map((d) => d.id).sort();
+    expect(claimed).toEqual([`start_${ids.quiet}`, `start_${ids.staff}`].sort());
   });
 });
