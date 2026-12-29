@@ -1,6 +1,10 @@
-# Launaútflutningur (CSV)
+# Launaútflutningur
 
-Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði:** innlestrarsnið bókarans (t.d. DK, Payday, Kjarni) er óþekkt; sértæk tenging bíður þess að það sé staðfest.
+Bókarinn fær þrennt af launavinnslusíðunni: **Excel-vinnubók** (Samantekt + Vaktir, sjá neðar), **dk-skrá** fyrir dk Laun og almenna **CSV-skrá** með öllum launalínum. Hér fyrst CSV-skráin.
+
+## Launalínur (CSV)
+
+Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi.
 
 - Slóð: `GET /api/{slug}/payroll/export?period=YYYY-MM` (aðeins admin/owner). Án `&draft=1` fæst aðeins **læst** tímabil og gögnin koma úr snapshot.
 - Kóðun: UTF-8 með BOM, dálkaskil `;`, línuskil CRLF, tugabrot með kommu, íslenskir stafir óbreyttir.
@@ -21,6 +25,17 @@ Almennt, skjalfest snið, ekki sniðið að tilteknu launakerfi. **Opið atriði
 | aaetlun | 1 ef áætlun (vakt í gangi eða drög) |
 | uppruni | Uppruni og auðkenni stimplana, aðgreind með `|` |
 | reiknivel | Útgáfa launavélar |
+
+## Excel fyrir bókarann (.xlsx)
+
+Vinnubókin sem bókarinn fær í hverjum mánuði, sú sama og eigandinn setti áður saman í höndunum. Hnappurinn „Sækja Excel“ á launavinnslusíðunni, við hliðina á CSV.
+
+- Slóð: `GET /api/{slug}/payroll/export/xlsx?period=YYYY-MM[&draft=1]` (aðeins admin/owner). Án `draft=1` fæst aðeins **læst** tímabil, úr snapshotinu; drög eru merkt „DRÖG“ í blaðinu og skráarnafninu.
+- Skráarnafn: `Timar_<Staður>_25.11.-24.12.2026.xlsx` (`_DROG` ef ekki læst). Nafn staðarins án íslenskra stafa og bila.
+- Blaðið **Samantekt**: titill og staða í efstu línum, fyrirsögn í línu 4 (`Starfsmaður; Kennitala; Tegund; DV; 33%; 45%; 55%; 90%; Yfirvinna; Samtals klst; Brúttó kr alls skv. Tímaverði`), ein lína „Unnið“ á hvern starfsmann með unnum tímum eftir álagi og brúttólaunum kerfisins, og lína „Veikindi“ þar fyrir neðan ef veikindi voru skráð. `Samtals klst` og `SAMTALS`-línan eru Excel-formúlur (SUM) með útreiknuðu gildi, svo bókarinn getur breytt tölu og séð samtöluna breytast. Klukkustundir í tugabrotum með tveimur aukastöfum.
+- Blaðið **Vaktir**: ein lína á hvern vaktdag og tegund (`Starfsmaður; Kennitala; Dagsetning; Vikudagur; Inn; Út; Klst; DV; 33%; 45%; 55%; 90%; Yfirvinna; Tegund; Athugasemd`). Vakt telst á þeim degi sem hún hefst, eins og í tímasamantektinni (`summarizeByDay`); inn/út eru fyrsta inn- og síðasta útstimplun dagsins og tvær vaktir sama dag fá athugasemd. Dagsetning er dagsetningarreitur (`dd.mm.yyyy`), síur á fyrirsögninni.
+- Tölurnar koma úr sömu launalínum og uppgjörið (`summarizeLines`), svo samtalan í Excel er alltaf sú sama og í kerfinu. Nöfn eru skrifuð sem texti, aldrei túlkuð sem formúla. Prófað í `xlsx-export.test.ts`.
+- Aðgerðaskrá: `payroll.export` með `format: "xlsx"`.
 
 ## Samantekt tíma eftir álagi (CSV)
 
