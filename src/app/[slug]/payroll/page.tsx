@@ -99,6 +99,19 @@ function PayrollInner() {
     URL.revokeObjectURL(url);
   };
 
+  // Excel for the bookkeeper: sheets Samantekt and Vaktir, from the same lines as the payroll.
+  const downloadXlsx = async (draft: boolean) => {
+    const tok = await user!.getIdToken();
+    const res = await fetch(`/api/${slug}/payroll/export/xlsx?period=${key}${draft ? "&draft=1" : ""}`, { headers: { Authorization: `Bearer ${tok}` } });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); setMsg({ ok: false, text: `${res.status}: ${d.error}` }); return; }
+    const blob = await res.blob();
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `Timar_${slug}_${key}${draft ? "_DROG" : ""}.xlsx`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // The dk Laun import file. A 409 lists what would be left out; the user may still take the file.
   const downloadDk = async (draft: boolean, force = false) => {
     const tok = await user!.getIdToken();
@@ -171,7 +184,10 @@ function PayrollInner() {
               {data.status === "reviewed" && <button className="btn btn--ghost btn--sm" onClick={() => act("unreview")}>{is ? "Aftur í drög" : "Back to draft"}</button>}
               {data.status === "reviewed" && <button className="btn btn--primary btn--sm" disabled={!data.periodEnded || data.blockers.length > 0} onClick={() => act("lock")}>{is ? "Læsa uppgjöri" : "Lock payroll"}</button>}
               {data.status === "locked"
-                ? <button className="btn btn--primary btn--sm" onClick={() => download(false)}>{is ? "Sækja CSV (læst)" : "Download CSV (locked)"}</button>
+                ? <button className="btn btn--primary btn--sm" onClick={() => downloadXlsx(false)} title={is ? "Samantekt og vaktir fyrir bókarann" : "Summary and shifts for the bookkeeper"}>{is ? "Sækja Excel (læst)" : "Download Excel (locked)"}</button>
+                : <button className="btn btn--ghost btn--sm" onClick={() => downloadXlsx(true)}>{is ? "Excel (drög)" : "Excel (draft)"}</button>}
+              {data.status === "locked"
+                ? <button className="btn btn--secondary btn--sm" onClick={() => download(false)}>{is ? "Sækja CSV (læst)" : "Download CSV (locked)"}</button>
                 : <button className="btn btn--ghost btn--sm" onClick={() => download(true)}>{is ? "Sækja drög (CSV, ekki uppgjör)" : "Download draft (CSV, not payroll)"}</button>}
               {data.status === "locked"
                 ? <button className="btn btn--secondary btn--sm" onClick={() => downloadDk(false)} title={is ? "Skrá sem dk Laun les inn í launakeyrslu" : "The file dk Laun imports into a payroll run"}>{is ? "Sækja dk-skrá" : "Download dk file"}</button>

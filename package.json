@@ -15,6 +15,7 @@
     "migrate:2026-10": "node scripts/migrate-2026-10.mjs"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "firebase": "^12.19.0",
     "firebase-admin": "^13.7.0",
     "next": "16.4.6",

@@ -4,7 +4,7 @@ Fjöltenant **vaktaplönunar- og stimpilklukkukerfi** fyrir veitinga-/skemmtista
 Byggt á Next.js 16 (App Router) + React 19 + Firebase (Auth + Firestore).
 Reiknar laun eftir þjónustusamningi SA og Eflingar (hótel og veitingahús):
 útgáfustýrðir, staðfestir taxtar, dagsett ráðningarkjör, álag, helgi- og
-stórhátíðardagar, læst uppgjör og CSV-útflutningur. Vikuleg yfirvinna (40 klst.) er
+stórhátíðardagar, læst uppgjör og útflutningur fyrir bókarann (Excel, CSV, dk Laun). Vikuleg yfirvinna (40 klst.) er
 valkvæð stilling á fyrirtæki (`weeklyOvertimeHours`) og slökkt sjálfgefið. Reglur og
 heimildir: `docs/RATE_SOURCES.md`. Útgáfuáætlun: `docs/RELEASE_PLAN.md`.
 
@@ -292,7 +292,7 @@ Firebase Auth.
 
 | Skipun | Hvað |
 |--------|------|
-| `npm test` | Einingapróf: taxtareitir gegn birtum töflum, launavél, frídagar 2026/2027, öryggi, CSV, migration |
+| `npm test` | Einingapróf: taxtareitir gegn birtum töflum, launavél, frídagar 2026/2027, öryggi, CSV og Excel, migration |
 | `npm run test:integration` | API-próf á Firebase-emulator (`demo-timavordur`, engin lykilorð): tenant-einangrun, hlutverk, PIN-takmörkun, samhliða stimplanir, læsing, útflutningur, migration. Krefst Java 21 |
 | `npm run check:rates` | Leitar að nýjum opinberum töflum hjá Eflingu (flaggar, breytir engu) |
 | `npm run audit:deps` | `npm audit` á framleiðsluháðum pökkum (bilar á high/critical) |
